@@ -383,7 +383,7 @@ const load = async () => {
 const bar = element('div', 'bar');
 const picker = element('div', 'picker');
 const preferencesNotice = element('div', 'note');
-const list = element('div');
+const list = element('div', 'list');
 // Dedicated bar for the nested repository selector; it stays visible when Host status controls replace the local bar.
 const repoBar = element('div', 'bar');
 root.append(bar, picker, preferencesNotice, repoBar, list);
@@ -628,7 +628,9 @@ const render = () => {
   // The working tree sits on top of the checked-out commit as a row of its own.
   const headCommit = commits.find((commit) => commit.refs.some((ref) => ref.head)) ?? (mode === 'auto' ? commits[0] : undefined);
   const dirty = uncommitted > 0 && headCommit ? { hash: '(working tree)', parents: [headCommit.hash] } : null;
-  const layout = layoutGraph(dirty ? [dirty, ...commits] : commits);
+
+  const layoutItems = dirty ? [dirty, ...commits] : commits;
+  const layout = layoutGraph(layoutItems);
   const width = graphWidth(layout.width);
   const rows: HTMLElement[] = [];
   let index = 0;
