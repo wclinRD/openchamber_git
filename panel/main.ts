@@ -360,7 +360,7 @@ const load = async () => {
 const bar = element('div', 'bar');
 const picker = element('div', 'picker');
 const preferencesNotice = element('div', 'note');
-const list = element('div', 'list');
+const list = element('div', 'panel-list');
 root.append(bar, picker, preferencesNotice, list);
 
 const setMode = (nextValue: string) => {
