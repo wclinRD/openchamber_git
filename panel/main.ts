@@ -167,7 +167,7 @@ let selectedGitDir: string | null = null; // chosen nested git repo working tree
 let discoveredRepos: DiscoveredRepo[] | null = null;
 
 let locale = 'en';
-let mode: Mode = 'auto';
+let mode: Mode = 'all';
 let picked = new Set<string>();
 let refs: Refs | null = null;
 let commits: Commit[] = [];
