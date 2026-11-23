@@ -16,6 +16,16 @@ const LANE_COLORS = [
 
 export type RefKind = 'local' | 'remote' | 'tag';
 
+const branchColorIndex = (name: string): number => {
+  let h = 2166136261; // FNV-1a offset basis
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619); // FNV-1a prime
+    h |= 0;
+  }
+  return (h >>> 0) % 6; // six distinct branch colors
+};
+
 export const STYLE = `
   html, body { margin: 0; background: transparent; color: var(--oc-fg); font: 12px/1.35 var(--oc-font); }
   /* The host stops growing the frame at its maximum; past that the page scrolls. */
@@ -43,11 +53,22 @@ export const STYLE = `
   .commit.open .meta { color: inherit; opacity: .8; }
   .ref { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     border-radius: 4px; padding: 0 6px; font-size: 10px; line-height: 15.5px; font-weight: 600;
-    border: 1px solid color-mix(in srgb, var(--oc-primary) 20%, transparent); }
-  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); border-color: transparent; }
-  .ref.local { background: color-mix(in srgb, var(--oc-primary) 20%, transparent); color: var(--oc-fg); }
-  .ref.remote { background: color-mix(in srgb, var(--oc-info) 24%, transparent); color: var(--oc-info-text); }
-  .ref.tag { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); color: var(--oc-warning-text); }
+    background: color-mix(in srgb, var(--ref-color, var(--oc-primary)) 24%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ref-color, var(--oc-primary)) 24%, transparent);
+    color: inherit; }
+
+  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); border-color: transparent; --ref-color: var(--oc-primary); }
+  .ref.local { color: inherit; /* branch colors are applied via extra classes below */ }
+
+  .ref.branch-0 { --ref-color: var(--oc-primary); }
+  .ref.branch-1 { --ref-color: var(--oc-info); }
+  .ref.branch-2 { --ref-color: var(--oc-success); }
+  .ref.branch-3 { --ref-color: var(--oc-warning); }
+  .ref.branch-4 { --ref-color: var(--oc-error); }
+  .ref.branch-5 { --ref-color: color-mix(in srgb, var(--oc-primary) 16%, transparent); }
+
+  .ref.remote { background: color-mix(in srgb, var(--oc-info) 24%, transparent); border-color: color-mix(in srgb, var(--oc-info) 24%, transparent); color: var(--oc-info-text); }
+  .ref.tag { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 24%, transparent); color: var(--oc-warning-text); }
   .dirty .subject { font-style: italic; color: var(--oc-muted); }
   .dirty > .head { cursor: default; }
   .dirty > .head:hover { background: transparent; }
@@ -154,7 +175,18 @@ export const drawRail = (row: GraphRow, width: number): HTMLElement => {
 
 export const refBadge = (name: string, kind: RefKind, head: boolean): HTMLElement => {
   const badge = document.createElement('span');
-  badge.className = `ref ${head ? 'head-ref' : kind}`;
+  let cls = 'ref';
+  if (head) {
+    cls += ' head-ref';
+  } else if (kind === 'local') {
+    const colorIdx = branchColorIndex(name);
+    cls += ` local branch-${colorIdx}`;
+  } else if (kind === 'remote') {
+    cls += ' remote';
+  } else if (kind === 'tag') {
+    cls += ' tag';
+  }
+  badge.className = cls;
   badge.textContent = name;
   badge.title = kind === 'remote' ? `Remote branch ${name}` : kind === 'tag' ? `Tag ${name}` : head ? `Checked out: ${name}` : `Branch ${name}`;
   return badge;
