@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 const targets = [
   // Sandboxed iframes cannot load ES modules: one classic IIFE each.
   { entry: 'status/main.ts', out: 'status/main.js', node: false },
+  { entry: 'panel/main.ts', out: 'panel/main.js', node: false },
   // The service runs under Node; built-ins stay external.
   { entry: 'service/main.ts', out: 'service/main.js', node: true },
 ];

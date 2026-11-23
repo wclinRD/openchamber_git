@@ -10,7 +10,8 @@
       "panel": {
         "id": "git-graph",
         "name": "Git Graph",
-        "icon": "git-commit"
+        "icon": "git-commit",
+        "entry": "panel/index.html"
       },
       "statusSection": {
         "entry": "status/index.html",
