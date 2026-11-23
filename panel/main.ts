@@ -354,15 +354,35 @@ const loadDetailAt = async (hash: string, useDirectory?: string | null) => {
   if (known === 'ready' || known === 'loading') return;
   const dir = useDirectory !== undefined ? useDirectory : (selectedGitDir || directory);
   if (!dir) return;
+
   details.set(hash, { status: 'loading' });
-  render();
+  render(); // 先顯示載入中 placeholder，建立已展開的卡片容器。
+
   try {
     const detail = await ask('/commit', { directory: dir, sha: hash }, detailSchema);
     details.set(hash, { status: 'ready', detail });
+
+    // 如果仍展開同一筆 commit，只在該卡片內更新內容，避免全頁重繪閃爍。
+    const currentOpen = openHash === hash && commits.some(c => c.hash === hash);
+    if (currentOpen) updateOpenedDetailsCard(hash);
+
   } catch (error) {
     details.set(hash, { status: 'error', message: error instanceof ServiceFailure ? error.message : 'Could not read this commit.' });
+
+    const currentOpen = openHash === hash && commits.some(c => c.hash === hash);
+    if (currentOpen) updateOpenedDetailsCard(hash);
   }
-  render();
+};
+
+const updateOpenedDetailsCard = (hash: string) => {
+  const detailsRow = root.querySelector<HTMLElement>(`.commit.open .details`);
+  if (!detailsRow) return;
+  const card = detailsRow.querySelector<HTMLElement>('.card');
+  if (!card) return;
+  const commit = commits.find(c => c.hash === hash);
+  if (!commit) return;
+  card.replaceChildren();
+  renderDetail(card, commit);
 };
 
 const load = async () => {
