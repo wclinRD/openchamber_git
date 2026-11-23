@@ -248,6 +248,8 @@ const clearPollTimer = () => {
   }
 };
 
+const commitsEqual = (a: Commit[], b: Commit[]): boolean => a.length === b.length && a.every((c, i) => c.hash === b[i].hash);
+
 const startPolling = () => {
   if (!directory) {
     clearPollTimer();
@@ -380,13 +382,33 @@ const load = async () => {
       ask('/log', { directory: useDirectory!, mode, refs: [...picked].join(','), limit: '40' }, parseLog),
     ]);
     if (current !== generation) return;
+
+    const oldCommits = [...commits];
+    const prevUncommitted = uncommitted;
+
     refs = nextRefs;
     commits = log.commits;
     uncommitted = mode === 'manual' ? 0 : log.uncommitted;
+
+    const noContentChange = commitsEqual(oldCommits, log.commits) && prevUncommitted === uncommitted;
+
+    if (noContentChange) {
+      // 內容沒有變化，保留現有狀態並跳過 re-render，避免不必要的閃爍。
+      return; // 現有的 poll timer 繼續從上次成功的載入運作
+    }
+
     note = commits.length === 0 && discoveredRepos === null ? 'No commits yet.' : null;
-    details.clear();
-    if (openHash && !commits.some((commit) => commit.hash === openHash)) openHash = null;
-    if (openHash) void loadDetailAt(openHash);
+
+    // 只清理已不在當前 commit list 的詳細資料，保留仍存在的細節狀態，避免卡片重新載入造成的閃爍。
+    const commitHashes = new Set(commits.map(c => c.hash));
+    for (const [hash] of details) { if (!commitHashes.has(hash)) details.delete(hash); }
+
+    if (openHash && !commits.some((commit) => commit.hash === openHash)) {
+      openHash = null;
+    } else if (openHash && details.get(openHash)?.status !== 'ready') {
+      void loadDetailAt(openHash);
+    }
+
     startPolling();
   } catch (error) {
     if (current !== generation) return;
