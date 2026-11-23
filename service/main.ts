@@ -42,6 +42,9 @@ type GitResult = { ok: true; stdout: string } | { ok: false; failure: Failure };
 type RefsResult = { ok: true; value: Refs } | { ok: false; failure: Failure };
 type RevisionsResult = { ok: true; revisions: string[] } | { ok: false; failure: Failure };
 
+type MutationResult = { ok: true } | { status: number; body: Answer };
+type CheckoutRefsResult = { ok: true; refs: { name: string; kind: RefKind }[] } | { ok: false; failure: Failure };
+
 type DiscoveredRepo = {
   dir: string; // absolute path of the working tree to operate on with `git -C`
   label: string; // user-visible name, usually the basename of dir when below project root
@@ -219,54 +222,141 @@ const readCommit = async (directory: string, sha: string): Promise<{ status: num
   };
 };
 
+const refsAtCommit = async (directory: string, sha: string): Promise<CheckoutRefsResult> => {
+  if (!SHA.test(sha)) return { ok: false, failure: 'bad-request' };
+  const branches = await git(directory, ['branch', '-a', '--contains', sha]);
+  if (!branches.ok) return branches as CheckoutRefsResult;
+
+  const tagsRaw = await git(directory, ['for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/tags']);
+  if (!tagsRaw.ok) return tagsRaw as CheckoutRefsResult;
+
+  const refs: { name: string; kind: RefKind }[] = [];
+  for (const line of branches.stdout.split('\n')) {
+    const rawName = line.trim().replace(/^remotes\/|^\*/g, '').trim();
+    if (!rawName) continue;
+    const kind: RefKind = line.includes('remotes/') ? 'remote' : 'local';
+    refs.push({ name: rawName, kind });
+  }
+
+  for (const line of tagsRaw.stdout.split('\n')) {
+    const ref = refKind(line.trim());
+    if (ref) refs.push(ref);
+  }
+
+  return { ok: true, refs };
+};
+
+const mutationCheckoutRef = async (directory: string, targetName: string, kind: RefKind): Promise<MutationResult> => {
+  const refPath = kind === 'tag' ? targetName : (kind === 'remote' ? `refs/remotes/${targetName}` : `refs/heads/${targetName}`);
+  const result = await git(directory, ['checkout', refPath]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+
+const mutationRevert = async (directory: string, sha: string): Promise<MutationResult> => {
+  const result = await git(directory, ['revert', sha]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+
+const mutationCherryPick = async (directory: string, sha: string): Promise<MutationResult> => {
+  const result = await git(directory, ['cherry-pick', sha]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+
+const mutationReset = async (directory: string, sha: string, mode: 'hard' | 'mixed' | 'soft'): Promise<MutationResult> => {
+  const result = await git(directory, ['reset', `--${mode}`, sha]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+
 const parseLimit = (value: string | null): number => {
   const parsed = Number.parseInt(value ?? '', 10);
   return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, LIMIT_MAX) : LIMIT_DEFAULT;
 };
 
-const server = http.createServer((req, res) => {
-  if (req.headers.authorization !== `Bearer ${token}`) {
-    json(res, 401, { error: 'unauthorized' });
-    return;
-  }
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  if (url.pathname === '/health') {
-    json(res, 200, { ok: true });
-    return;
-  }
-  const directory = url.searchParams.get('directory') ?? '';
-
-  if (req.method === 'GET' && url.pathname === '/discover') {
-    if (!path.isAbsolute(directory)) {
-      json(res, 400, { error: 'bad-request' });
-    } else {
-      const repos = discoverNestedRepos(directory);
-      json(res, 200, { repositories: repos });
+const server = http.createServer(async (req, res) => {
+  try {
+    if (req.headers.authorization !== `Bearer ${token}`) {
+      json(res, 401, { error: 'unauthorized' });
+      return;
     }
-    return;
-  }
-
-  if (req.method !== 'GET' || !['/log', '/refs', '/commit'].includes(url.pathname)) {
-    json(res, 404, { error: 'not-found' });
-    return;
-  }
-  if (!path.isAbsolute(directory)) {
-    json(res, 400, { error: 'bad-request' });
-    return;
-  }
-  const answer = async (): Promise<{ status: number; body: Answer }> => {
-    if (url.pathname === '/refs') {
-      const refs = await readRefs(directory);
-      return refs.ok ? { status: 200, body: refs.value } : { status: failureStatus(refs.failure), body: { error: refs.failure } };
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      json(res, 200, { ok: true });
+      return;
     }
-    if (url.pathname === '/commit') {
+    const directory = url.searchParams.get('directory') ?? '';
+
+    if (req.method === 'GET' && url.pathname === '/discover') {
+      if (!path.isAbsolute(directory)) {
+        json(res, 400, { error: 'bad-request' }); return;
+      } else {
+        const repos = discoverNestedRepos(directory);
+        json(res, 200, { repositories: repos }); return;
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname.startsWith('/mutation/')) {
+      if (!path.isAbsolute(directory)) { json(res, 400, { error: 'bad-request' }); return; }
       const sha = url.searchParams.get('sha') ?? '';
-      return SHA.test(sha) ? readCommit(directory, sha) : { status: 400, body: { error: 'bad-request' } };
+      if (!SHA.test(sha)) { json(res, 400, { error: 'bad-request' }); return; }
+
+      let result: MutationResult;
+      switch (url.pathname) {
+        case '/mutation/checkout-ref': {
+          const targetName = url.searchParams.get('refName') ?? '';
+          const kindRaw = url.searchParams.get('refKind') as string;
+          let kind: RefKind | null = 'local';
+          if (['local', 'remote', 'tag'].includes(kindRaw)) kind = kindRaw as RefKind;
+          if (!kind) { json(res, 400, { error: 'bad-request' }); return; }
+          result = await mutationCheckoutRef(directory, targetName, kind);
+          break;
+        }
+        case '/mutation/revert': { result = await mutationRevert(directory, sha); break; }
+        case '/mutation/cherry-pick': { result = await mutationCherryPick(directory, sha); break; }
+        case '/mutation/reset': {
+          const modeRaw = url.searchParams.get('mode');
+          let mode: 'hard' | 'mixed' | 'soft' = 'hard';
+          if (modeRaw === 'mixed') mode = 'mixed'; else if (modeRaw === 'soft') mode = 'soft';
+          result = await mutationReset(directory, sha, mode);
+          break;
+        }
+        default: json(res, 404, { error: 'not-found' }); return;
+      }
+
+      if ('status' in result) { json(res, (result as { status: number; body: Answer }).status, (result as { status: number; body: Answer }).body); return; }
+      json(res, 200, { ok: true }); return;
     }
-    const picked = (url.searchParams.get('refs') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
-    return readLog(directory, url.searchParams.get('mode') ?? 'auto', picked, parseLimit(url.searchParams.get('limit')));
-  };
-  void answer().then(({ status, body }) => json(res, status, body));
+
+    if (req.method === 'GET' && url.pathname === '/git/ref-at') {
+      const sha = url.searchParams.get('sha');
+      if (sha && SHA.test(sha)) {
+        const refs = await refsAtCommit(directory, sha);
+        if (refs.ok) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ refs: refs.refs })); return; }
+        else { json(res, failureStatus(refs.failure), { error: refs.failure as Failure }); return; }
+      } else { json(res, 400, { error: 'bad-request' }); return; }
+    }
+
+    if (req.method !== 'GET' || !['/log', '/refs', '/commit'].includes(url.pathname)) {
+      json(res, 404, { error: 'not-found' }); return;
+    }
+    if (!path.isAbsolute(directory)) { json(res, 400, { error: 'bad-request' }); return; }
+    const answer = async (): Promise<{ status: number; body: Answer }> => {
+      if (url.pathname === '/refs') {
+        const refs = await readRefs(directory);
+        return refs.ok ? { status: 200, body: refs.value } : { status: failureStatus(refs.failure), body: { error: refs.failure } };
+      }
+      if (url.pathname === '/commit') {
+        const sha = url.searchParams.get('sha') ?? '';
+        return SHA.test(sha) ? readCommit(directory, sha) : { status: 400, body: { error: 'bad-request' } };
+      }
+      const picked = (url.searchParams.get('refs') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+      return readLog(directory, url.searchParams.get('mode') ?? 'auto', picked, parseLimit(url.searchParams.get('limit')));
+    };
+    void answer().then(({ status, body }) => json(res, status, body)).catch((err) => {
+      console.error('Server answer rejected:', err); json(res, 500, { error: 'git-failed' });
+    });
+  } catch (err) {
+    console.error('Server handler error:', err); json(res, 500, { error: 'git-failed' });
+  }
 });
 
 server.listen(port, '127.0.0.1');

@@ -182,50 +182,173 @@ var readCommit = async (directory, sha) => {
     body: { hash, parents: parentList, author, email, when, date, subject, body: body.trim(), ...shortstat(stat.ok ? stat.stdout : "") }
   };
 };
+var refsAtCommit = async (directory, sha) => {
+  if (!SHA.test(sha))
+    return { ok: false, failure: "bad-request" };
+  const branches = await git(directory, ["branch", "-a", "--contains", sha]);
+  if (!branches.ok)
+    return branches;
+  const tagsRaw = await git(directory, ["for-each-ref", "--contains", sha, "--format=%(refname)", "refs/tags"]);
+  if (!tagsRaw.ok)
+    return tagsRaw;
+  const refs = [];
+  for (const line of branches.stdout.split(`
+`)) {
+    const rawName = line.trim().replace(/^remotes\/|^\*/g, "").trim();
+    if (!rawName)
+      continue;
+    const kind = line.includes("remotes/") ? "remote" : "local";
+    refs.push({ name: rawName, kind });
+  }
+  for (const line of tagsRaw.stdout.split(`
+`)) {
+    const ref = refKind(line.trim());
+    if (ref)
+      refs.push(ref);
+  }
+  return { ok: true, refs };
+};
+var mutationCheckoutRef = async (directory, targetName, kind) => {
+  const refPath = kind === "tag" ? targetName : kind === "remote" ? `refs/remotes/${targetName}` : `refs/heads/${targetName}`;
+  const result = await git(directory, ["checkout", refPath]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+var mutationRevert = async (directory, sha) => {
+  const result = await git(directory, ["revert", sha]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+var mutationCherryPick = async (directory, sha) => {
+  const result = await git(directory, ["cherry-pick", sha]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
+var mutationReset = async (directory, sha, mode) => {
+  const result = await git(directory, ["reset", `--${mode}`, sha]);
+  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+};
 var parseLimit = (value) => {
   const parsed = Number.parseInt(value ?? "", 10);
   return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, LIMIT_MAX) : LIMIT_DEFAULT;
 };
-var server = http.createServer((req, res) => {
-  if (req.headers.authorization !== `Bearer ${token}`) {
-    json(res, 401, { error: "unauthorized" });
-    return;
-  }
-  const url = new URL(req.url ?? "/", "http://127.0.0.1");
-  if (url.pathname === "/health") {
-    json(res, 200, { ok: true });
-    return;
-  }
-  const directory = url.searchParams.get("directory") ?? "";
-  if (req.method === "GET" && url.pathname === "/discover") {
+var server = http.createServer(async (req, res) => {
+  try {
+    if (req.headers.authorization !== `Bearer ${token}`) {
+      json(res, 401, { error: "unauthorized" });
+      return;
+    }
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/health") {
+      json(res, 200, { ok: true });
+      return;
+    }
+    const directory = url.searchParams.get("directory") ?? "";
+    if (req.method === "GET" && url.pathname === "/discover") {
+      if (!path.isAbsolute(directory)) {
+        json(res, 400, { error: "bad-request" });
+        return;
+      } else {
+        const repos = discoverNestedRepos(directory);
+        json(res, 200, { repositories: repos });
+        return;
+      }
+    }
+    if (req.method === "POST" && url.pathname.startsWith("/mutation/")) {
+      if (!path.isAbsolute(directory)) {
+        json(res, 400, { error: "bad-request" });
+        return;
+      }
+      const sha = url.searchParams.get("sha") ?? "";
+      if (!SHA.test(sha)) {
+        json(res, 400, { error: "bad-request" });
+        return;
+      }
+      let result;
+      switch (url.pathname) {
+        case "/mutation/checkout-ref": {
+          const targetName = url.searchParams.get("refName") ?? "";
+          const kindRaw = url.searchParams.get("refKind");
+          let kind = "local";
+          if (["local", "remote", "tag"].includes(kindRaw))
+            kind = kindRaw;
+          if (!kind) {
+            json(res, 400, { error: "bad-request" });
+            return;
+          }
+          result = await mutationCheckoutRef(directory, targetName, kind);
+          break;
+        }
+        case "/mutation/revert": {
+          result = await mutationRevert(directory, sha);
+          break;
+        }
+        case "/mutation/cherry-pick": {
+          result = await mutationCherryPick(directory, sha);
+          break;
+        }
+        case "/mutation/reset": {
+          const modeRaw = url.searchParams.get("mode");
+          let mode = "hard";
+          if (modeRaw === "mixed")
+            mode = "mixed";
+          else if (modeRaw === "soft")
+            mode = "soft";
+          result = await mutationReset(directory, sha, mode);
+          break;
+        }
+        default:
+          json(res, 404, { error: "not-found" });
+          return;
+      }
+      if ("status" in result) {
+        json(res, result.status, result.body);
+        return;
+      }
+      json(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/git/ref-at") {
+      const sha = url.searchParams.get("sha");
+      if (sha && SHA.test(sha)) {
+        const refs = await refsAtCommit(directory, sha);
+        if (refs.ok) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ refs: refs.refs }));
+          return;
+        } else {
+          json(res, failureStatus(refs.failure), { error: refs.failure });
+          return;
+        }
+      } else {
+        json(res, 400, { error: "bad-request" });
+        return;
+      }
+    }
+    if (req.method !== "GET" || !["/log", "/refs", "/commit"].includes(url.pathname)) {
+      json(res, 404, { error: "not-found" });
+      return;
+    }
     if (!path.isAbsolute(directory)) {
       json(res, 400, { error: "bad-request" });
-    } else {
-      const repos = discoverNestedRepos(directory);
-      json(res, 200, { repositories: repos });
+      return;
     }
-    return;
+    const answer = async () => {
+      if (url.pathname === "/refs") {
+        const refs = await readRefs(directory);
+        return refs.ok ? { status: 200, body: refs.value } : { status: failureStatus(refs.failure), body: { error: refs.failure } };
+      }
+      if (url.pathname === "/commit") {
+        const sha = url.searchParams.get("sha") ?? "";
+        return SHA.test(sha) ? readCommit(directory, sha) : { status: 400, body: { error: "bad-request" } };
+      }
+      const picked = (url.searchParams.get("refs") ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+      return readLog(directory, url.searchParams.get("mode") ?? "auto", picked, parseLimit(url.searchParams.get("limit")));
+    };
+    answer().then(({ status, body }) => json(res, status, body)).catch((err) => {
+      console.error("Server answer rejected:", err);
+      json(res, 500, { error: "git-failed" });
+    });
+  } catch (err) {
+    console.error("Server handler error:", err);
+    json(res, 500, { error: "git-failed" });
   }
-  if (req.method !== "GET" || !["/log", "/refs", "/commit"].includes(url.pathname)) {
-    json(res, 404, { error: "not-found" });
-    return;
-  }
-  if (!path.isAbsolute(directory)) {
-    json(res, 400, { error: "bad-request" });
-    return;
-  }
-  const answer = async () => {
-    if (url.pathname === "/refs") {
-      const refs = await readRefs(directory);
-      return refs.ok ? { status: 200, body: refs.value } : { status: failureStatus(refs.failure), body: { error: refs.failure } };
-    }
-    if (url.pathname === "/commit") {
-      const sha = url.searchParams.get("sha") ?? "";
-      return SHA.test(sha) ? readCommit(directory, sha) : { status: 400, body: { error: "bad-request" } };
-    }
-    const picked = (url.searchParams.get("refs") ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
-    return readLog(directory, url.searchParams.get("mode") ?? "auto", picked, parseLimit(url.searchParams.get("limit")));
-  };
-  answer().then(({ status, body }) => json(res, status, body));
 });
 server.listen(port, "127.0.0.1");

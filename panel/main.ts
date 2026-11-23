@@ -134,6 +134,12 @@ type Detail = { hash: string; parents: string[]; author: string; email: string; 
 type Mode = 'auto' | 'all' | 'manual';
 type DetailState = { status: 'loading' } | { status: 'ready'; detail: Detail } | { status: 'error'; message: string };
 
+type MutationResult = { ok?: boolean; error?: string } | null;
+
+let mutationErrorState: { sha: string; message?: string } | null = null;
+type CheckoutPending = { sha: string; refsAtCommit?: Array<{ name: string; kind: RefKind }>; targetIndex: number } | null;
+let checkoutPendingState: CheckoutPending = null;
+
 class ServiceFailure extends Error {}
 
 const describeFailure = (code: string): string => {
@@ -158,6 +164,56 @@ const ask = async <T>(path: string, query: Record<string, string>, schema: (valu
   const parsed = schema(body);
   if (!parsed) throw new ServiceFailure('The git service answered with something unexpected.');
   return parsed;
+};
+
+const doMutation = async (path: string, query: Record<string, string>, shaForError: string): Promise<void> => {
+  mutationErrorState = null;
+  checkoutPendingState = null;
+  try {
+    const result = await host.serviceRequest({ method: 'POST', path, query });
+    let body; try { body = JSON.parse(result.body); } catch { throw new ServiceFailure('The git service answered with something unexpected.'); }
+    if (failureSchema(body)) throw new ServiceFailure((body as { error: string }).error || 'Git operation could not be completed.');
+    if ((body as MutationResult)?.ok !== true) throw new ServiceFailure((body as { error?: string }).error || 'Git operation failed.');
+  } catch (e) {
+    const message = e instanceof ServiceFailure ? e.message : 'Could not execute the git operation.';
+    mutationErrorState = { sha: shaForError, message };
+  } finally {
+    render();
+  }
+};
+
+const fetchCheckoutRefs = async (sha: string, useDirectory?: string | null): Promise<void> => {
+  checkoutPendingState = { sha, targetIndex: 0 };
+  render();
+  const dir = useDirectory !== undefined ? (useDirectory === '' ? directory : useDirectory) : (selectedGitDir || directory);
+  if (!dir) return;
+  try {
+    const result = await host.serviceRequest({ method: 'GET', path: '/git/ref-at', query: { directory: dir, sha } });
+    let body; try { body = JSON.parse(result.body); } catch { throw new ServiceFailure('Unexpected refs response.'); }
+    if ((body as Record<string, unknown>)['refs']) {
+      checkoutPendingState = { sha, refsAtCommit: (body as any).refs, targetIndex: 0 };
+    } else if (failureSchema(body)) { throw new ServiceFailure((body as any).error); }
+    else if ((body as MutationResult)?.ok === true) { /* no-op */ }
+  } catch (e) {
+    mutationErrorState = { sha, message: e instanceof ServiceFailure ? e.message : 'Could not get refs for checkout.' };
+  }
+};
+
+const doCheckout = async (sha: string, targetName: string, kind: RefKind): Promise<void> => {
+  await doMutation('/mutation/checkout-ref', { directory: (selectedGitDir || directory!)!, sha, refName: targetName, refKind: kind }, sha);
+  void load().catch(() => undefined);
+};
+
+const doRevert = async (sha: string): Promise<void> => {
+  await doMutation('/mutation/revert', { directory: (selectedGitDir || directory!)!, sha }, sha);
+};
+
+const doCherryPick = async (sha: string): Promise<void> => {
+  await doMutation('/mutation/cherry-pick', { directory: (selectedGitDir || directory!)!, sha }, sha);
+};
+
+const doReset = async (sha: string, mode: 'hard' | 'mixed' | 'soft'): Promise<void> => {
+  await doMutation('/mutation/reset', { directory: (selectedGitDir || directory!)!, sha, mode }, sha);
 };
 
 // ----- State -----
@@ -467,7 +523,109 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
     });
     actions.append(githubBtn);
   }
-  card.append(who, when, stats, hashRow, actions, status);
+
+  const mutationControls = element('div', 'actions');
+  const checkoutBtn = document.createElement('button');
+  checkoutBtn.className = 'port';
+  checkoutBtn.type = 'button';
+  checkoutBtn.textContent = 'Checkout branch/tag...';
+  checkoutBtn.title = 'Show refs that point to this commit and switch to one of them';
+  checkoutBtn.addEventListener('click', () => { void fetchCheckoutRefs(detail.hash); });
+  mutationControls.append(checkoutBtn);
+
+  const revertBtn = document.createElement('button');
+  revertBtn.className = 'port';
+  revertBtn.type = 'button';
+  revertBtn.textContent = 'Revert commit';
+  revertBtn.title = 'Revert this commit on the current branch and auto-commit';
+  revertBtn.addEventListener('click', () => { void doRevert(detail.hash); });
+  mutationControls.append(revertBtn);
+
+  const cherryPickBtn = document.createElement('button');
+  cherryPickBtn.className = 'port';
+  cherryPickBtn.type = 'button';
+  cherryPickBtn.textContent = 'Cherry-pick commit';
+  cherryPickBtn.title = 'Apply this commit to the current branch and auto-commit';
+  cherryPickBtn.addEventListener('click', () => { void doCherryPick(detail.hash); });
+  mutationControls.append(cherryPickBtn);
+
+  const resetGroup = element('div', 'actions');
+  const resetTitle = document.createElement('span') as HTMLSpanElement;
+  resetTitle.style.cssText = 'font-size:11px;margin-right:4px;';
+  resetTitle.textContent = 'Reset to this commit:';
+  resetGroup.append(resetTitle);
+
+  // Hard reset requires confirmation. We use window.confirm if available, else show status message
+  if (typeof window === 'undefined' || window.confirm) {
+    const hardBtn = document.createElement('button');
+    hardBtn.className = 'port';
+    hardBtn.type = 'button';
+    hardBtn.style.cssText = 'color:var(--oc-error);font-weight:bold;';
+    hardBtn.textContent = 'Hard reset (danger)';
+    hardBtn.title = 'Discard uncommitted changes and move branch pointer to this commit. This is irreversible if data was lost.';
+    hardBtn.addEventListener('click', () => {
+      const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard uncommitted changes and move branch pointer to this commit. Continue?') : false;
+      if (!safe) return;
+      void doReset(detail.hash, 'hard');
+    });
+    resetGroup.append(hardBtn);
+
+    const mixedBtn = document.createElement('button');
+    mixedBtn.className = 'port';
+    mixedBtn.type = 'button';
+    mixedBtn.textContent = 'Mixed reset (keep index)';
+    mixedBtn.title = 'Move branch pointer but keep working tree and staging area changes.';
+    mixedBtn.addEventListener('click', () => { void doReset(detail.hash, 'mixed'); });
+    resetGroup.append(mixedBtn);
+
+    const softBtn = document.createElement('button');
+    softBtn.className = 'port';
+    softBtn.type = 'button';
+    softBtn.textContent = 'Soft reset (keep all)';
+    softBtn.title = 'Move branch pointer but keep working tree and staging area exactly as they are.';
+    softBtn.addEventListener('click', () => { void doReset(detail.hash, 'soft'); });
+    resetGroup.append(softBtn);
+  } else {
+    // Fallback without native confirm: show inline warning and "Confirm Hard" button with a simple prompt-like text state
+    const hint = element('div', 'error');
+    hint.textContent = 'Hard reset is dangerous; confirm by clearing all uncommitted changes first.';
+    const hardBtn = document.createElement('button');
+    hardBtn.className = 'port';
+    hardBtn.type = 'button';
+    hardBtn.style.cssText = 'color:var(--oc-error);font-weight:bold;';
+    hardBtn.textContent = 'Confirm Hard reset';
+    hardBtn.addEventListener('click', () => { void doReset(detail.hash, 'hard'); });
+    resetGroup.append(hint); resetGroup.append(hardBtn);
+  }
+
+  mutationControls.append(resetGroup);
+
+  // If we have pending checkout refs, display selected targets after mutation controls.
+  if (checkoutPendingState && checkoutPendingState.sha === commit.hash && checkoutPendingState.refsAtCommit) {
+    const list = element('div', 'actions');
+    for (let i = 0; i < checkoutPendingState.refsAtCommit.length; i++) {
+      const item = checkoutPendingState.refsAtCommit[i];
+      const label = element('span', '', item.name);
+      let kindText = 'branch';
+      if (item.kind === 'remote') kindText = 'remote'; else if (item.kind === 'tag') kindText = 'tag';
+      label.title = item.kind;
+      const checkoutAction = document.createElement('button');
+      checkoutAction.className = 'port' + (checkoutPendingState!.targetIndex === i ? ' selected' : '');
+      checkoutAction.style.cssText = 'margin-left:8px;';
+      checkoutAction.title = `Checkout ${item.name} (${kindText})`;
+      checkoutAction.textContent = kindText === 'tag' ? `Check out Tag` : 'Checkout';
+      checkoutAction.addEventListener('click', () => { void doCheckout(detail.hash, item.name, item.kind); });
+      list.append(label, checkoutAction);
+    }
+    mutationControls.append(list);
+  } else if (checkoutPendingState && checkoutPendingState.sha === commit.hash) {
+    // Loading refs state
+    const loading = element('div', 'row');
+    loading.textContent = 'Loading refs...';
+    mutationControls.append(loading);
+  }
+
+  card.append(who, when, stats, hashRow, actions, mutationControls, status);
 };
 
 const handleRepositorySelectorChange = (value: string): void => {
