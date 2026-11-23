@@ -27,7 +27,8 @@ export const STYLE = `
   .bar[hidden], .picker[hidden] { display: none; }
   .picker-group { color: var(--oc-muted); font-size: 11px; padding-top: 2px; }
   .note { color: var(--oc-muted); padding: 6px 2px; }
-  .list { max-height: 250px; overflow-y: auto; }
+  .status-list { max-height: calc(6 * ${ROW}px + 10px); overflow-y: auto; }
+  .panel-list { min-height: calc(6 * ${ROW}px + 10px); overflow-y: auto; }
   .commit { display: flex; flex-direction: column; }
   .head { all: unset; box-sizing: border-box; display: flex; align-items: stretch; gap: 6px; width: 100%; height: ${ROW}px;
     cursor: pointer; border-radius: 6px; }

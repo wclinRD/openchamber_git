@@ -383,7 +383,7 @@ const load = async () => {
 const bar = element('div', 'bar');
 const picker = element('div', 'picker');
 const preferencesNotice = element('div', 'note');
-const list = element('div', 'list');
+const list = element('div', 'status-list');
 // Dedicated bar for the nested repository selector; it stays visible when Host status controls replace the local bar.
 const repoBar = element('div', 'bar');
 root.append(bar, picker, preferencesNotice, repoBar, list);
