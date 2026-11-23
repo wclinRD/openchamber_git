@@ -658,7 +658,7 @@ const render = () => {
     if (graph) head.append(drawRowGraph(graph, width, commit.refs.some((ref) => ref.head) ? 'head' : 'commit'));
     const text = element('div', 'text');
     const line = element('div', 'line');
-    for (const ref of commit.refs) line.append(refBadge(ref.name, ref.kind, ref.head));
+    for (const [i, ref] of commit.refs.entries()) line.append(refBadge(ref.name, ref.kind, ref.head, i));
     line.append(element('span', 'subject', commit.subject));
     text.append(line, element('div', 'meta', `${commit.author} · ${commit.when}`));
     head.append(text);

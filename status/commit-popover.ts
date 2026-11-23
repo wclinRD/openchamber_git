@@ -105,7 +105,7 @@ const renderDetail = (root: HTMLElement, host: HostClient, data: CommitPopoverDa
   if (data.refs.length) {
     const refs = element('div', 'popover-refs');
     refs.dataset.commitPopoverRefs = detail.hash;
-    for (const ref of data.refs) refs.append(refBadge(ref.name, ref.kind, ref.head));
+    for (const [i, ref] of data.refs.entries()) refs.append(refBadge(ref.name, ref.kind, ref.head, i));
     card.append(refs);
   }
   const actions = element('div', 'popover-actions');

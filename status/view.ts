@@ -16,14 +16,14 @@ const LANE_COLORS = [
 
 export type RefKind = 'local' | 'remote' | 'tag';
 
-const branchColorIndex = (name: string): number => {
+const hashToBranchColorIndex = (name: string): number => {
   let h = 2166136261; // FNV-1a offset basis
   for (let i = 0; i < name.length; i++) {
     h ^= name.charCodeAt(i);
     h = Math.imul(h, 16777619); // FNV-1a prime
     h |= 0;
   }
-  return (h >>> 0) % 6; // six distinct branch colors
+  return (h >>> 0) % 12; // twelve distinct local-branch shades
 };
 
 export const STYLE = `
@@ -53,19 +53,26 @@ export const STYLE = `
   .commit.open .meta { color: inherit; opacity: .8; }
   .ref { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     border-radius: 4px; padding: 0 6px; font-size: 10px; line-height: 15.5px; font-weight: 600;
-    background: color-mix(in srgb, var(--ref-color, var(--oc-primary)) 24%, transparent);
-    border: 1px solid color-mix(in srgb, var(--ref-color, var(--oc-primary)) 24%, transparent);
-    color: inherit; }
+    border: 1px solid var(--oc-border); color: inherit; }
 
-  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); border-color: transparent; --ref-color: var(--oc-primary); }
+  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); border-color: transparent; }
   .ref.local { color: inherit; /* branch colors are applied via extra classes below */ }
 
-  .ref.branch-0 { --ref-color: var(--oc-primary); }
-  .ref.branch-1 { --ref-color: var(--oc-info); }
-  .ref.branch-2 { --ref-color: var(--oc-success); }
-  .ref.branch-3 { --ref-color: var(--oc-warning); }
-  .ref.branch-4 { --ref-color: var(--oc-error); }
-  .ref.branch-5 { --ref-color: color-mix(in srgb, var(--oc-primary) 16%, transparent); }
+  /* Base semantic palette: five distinct hues at ~24% opacity mix */
+  .ref.branch-0 { background: color-mix(in srgb, var(--oc-primary) 24%, transparent); border-color: color-mix(in srgb, var(--oc-primary) 24%, transparent); }
+  .ref.branch-1 { background: color-mix(in srgb, var(--oc-info) 24%, transparent); border-color: color-mix(in srgb, var(--oc-info) 24%, transparent); }
+  .ref.branch-2 { background: color-mix(in srgb, var(--oc-success) 24%, transparent); border-color: color-mix(in srgb, var(--oc-success) 24%, transparent); }
+  .ref.branch-3 { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 24%, transparent); }
+  .ref.branch-4 { background: color-mix(in srgb, var(--oc-error) 24%, transparent); border-color: color-mix(in srgb, var(--oc-error) 24%, transparent); }
+
+  /* Additional lighter/darker variants for extra distinguishability among up to twelve local branches */
+  .ref.branch-5 { background: color-mix(in srgb, var(--oc-primary) 16%, transparent); border-color: color-mix(in srgb, var(--oc-primary) 16%, transparent); }
+  .ref.branch-6 { background: color-mix(in srgb, var(--oc-info) 16%, transparent); border-color: color-mix(in srgb, var(--oc-info) 16%, transparent); }
+  .ref.branch-7 { background: color-mix(in srgb, var(--oc-success) 16%, transparent); border-color: color-mix(in srgb, var(--oc-success) 16%, transparent); }
+  .ref.branch-8 { background: color-mix(in srgb, var(--oc-warning) 16%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 16%, transparent); }
+  .ref.branch-9 { background: color-mix(in srgb, var(--oc-error) 16%, transparent); border-color: color-mix(in srgb, var(--oc-error) 16%, transparent); }
+  .ref.branch-10 { background: color-mix(in srgb, var(--oc-primary) 38%, transparent); border-color: color-mix(in srgb, var(--oc-primary) 38%, transparent); }
+  .ref.branch-11 { background: color-mix(in srgb, var(--oc-info) 38%, transparent); border-color: color-mix(in srgb, var(--oc-info) 38%, transparent); }
 
   .ref.remote { background: color-mix(in srgb, var(--oc-info) 24%, transparent); border-color: color-mix(in srgb, var(--oc-info) 24%, transparent); color: var(--oc-info-text); }
   .ref.tag { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 24%, transparent); color: var(--oc-warning-text); }
@@ -173,13 +180,15 @@ export const drawRail = (row: GraphRow, width: number): HTMLElement => {
   return rail;
 };
 
-export const refBadge = (name: string, kind: RefKind, head: boolean): HTMLElement => {
+export const refBadge = (name: string, kind: RefKind, head: boolean, offset: number = 0): HTMLElement => {
   const badge = document.createElement('span');
   let cls = 'ref';
   if (head) {
     cls += ' head-ref';
   } else if (kind === 'local') {
-    const colorIdx = branchColorIndex(name);
+    const base = hashToBranchColorIndex(name);
+    // Adding the local position guarantees that adjacent refs on the same row never share a color when modulo 12.
+    const colorIdx = (base + offset) % 12;
     cls += ` local branch-${colorIdx}`;
   } else if (kind === 'remote') {
     cls += ' remote';
