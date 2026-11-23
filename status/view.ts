@@ -42,11 +42,12 @@ export const STYLE = `
   .meta { color: var(--oc-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .commit.open .meta { color: inherit; opacity: .8; }
   .ref { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    border-radius: 4px; padding: 0 4px; font-size: 10px; line-height: 15px; font-weight: 600; }
-  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); }
-  .ref.local { background: var(--oc-hover); color: var(--oc-fg); }
-  .ref.remote { background: color-mix(in srgb, var(--oc-info) 18%, transparent); color: var(--oc-info-text); }
-  .ref.tag { background: color-mix(in srgb, var(--oc-warning) 18%, transparent); color: var(--oc-warning-text); }
+    border-radius: 4px; padding: 0 6px; font-size: 10px; line-height: 15.5px; font-weight: 600;
+    border: 1px solid color-mix(in srgb, var(--oc-primary) 20%, transparent); }
+  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); border-color: transparent; }
+  .ref.local { background: color-mix(in srgb, var(--oc-primary) 20%, transparent); color: var(--oc-fg); }
+  .ref.remote { background: color-mix(in srgb, var(--oc-info) 24%, transparent); color: var(--oc-info-text); }
+  .ref.tag { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); color: var(--oc-warning-text); }
   .dirty .subject { font-style: italic; color: var(--oc-muted); }
   .dirty > .head { cursor: default; }
   .dirty > .head:hover { background: transparent; }
