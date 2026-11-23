@@ -23,7 +23,7 @@ const hashToBranchColorIndex = (name: string): number => {
     h = Math.imul(h, 16777619); // FNV-1a prime
     h |= 0;
   }
-  return (h >>> 0) % 12; // twelve distinct local-branch shades
+  return (h >>> 0) % 24; // twenty-four distinct hues around the color wheel
 };
 
 export const STYLE = `
@@ -53,26 +53,12 @@ export const STYLE = `
   .commit.open .meta { color: inherit; opacity: .8; }
   .ref { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     border-radius: 4px; padding: 0 6px; font-size: 10px; line-height: 15.5px; font-weight: 600;
-    border: 1px solid var(--oc-border); color: inherit; }
+    background: color-mix(in srgb, var(--branch-color, var(--oc-primary)) 36%, transparent);
+    border: 1px solid color-mix(in srgb, var(--branch-color, var(--oc-primary)) 36%, transparent);
+    color: inherit; }
 
   .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); border-color: transparent; }
-  .ref.local { color: inherit; /* branch colors are applied via extra classes below */ }
-
-  /* Base semantic palette: five distinct hues at ~24% opacity mix */
-  .ref.branch-0 { background: color-mix(in srgb, var(--oc-primary) 24%, transparent); border-color: color-mix(in srgb, var(--oc-primary) 24%, transparent); }
-  .ref.branch-1 { background: color-mix(in srgb, var(--oc-info) 24%, transparent); border-color: color-mix(in srgb, var(--oc-info) 24%, transparent); }
-  .ref.branch-2 { background: color-mix(in srgb, var(--oc-success) 24%, transparent); border-color: color-mix(in srgb, var(--oc-success) 24%, transparent); }
-  .ref.branch-3 { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 24%, transparent); }
-  .ref.branch-4 { background: color-mix(in srgb, var(--oc-error) 24%, transparent); border-color: color-mix(in srgb, var(--oc-error) 24%, transparent); }
-
-  /* Additional lighter/darker variants for extra distinguishability among up to twelve local branches */
-  .ref.branch-5 { background: color-mix(in srgb, var(--oc-primary) 16%, transparent); border-color: color-mix(in srgb, var(--oc-primary) 16%, transparent); }
-  .ref.branch-6 { background: color-mix(in srgb, var(--oc-info) 16%, transparent); border-color: color-mix(in srgb, var(--oc-info) 16%, transparent); }
-  .ref.branch-7 { background: color-mix(in srgb, var(--oc-success) 16%, transparent); border-color: color-mix(in srgb, var(--oc-success) 16%, transparent); }
-  .ref.branch-8 { background: color-mix(in srgb, var(--oc-warning) 16%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 16%, transparent); }
-  .ref.branch-9 { background: color-mix(in srgb, var(--oc-error) 16%, transparent); border-color: color-mix(in srgb, var(--oc-error) 16%, transparent); }
-  .ref.branch-10 { background: color-mix(in srgb, var(--oc-primary) 38%, transparent); border-color: color-mix(in srgb, var(--oc-primary) 38%, transparent); }
-  .ref.branch-11 { background: color-mix(in srgb, var(--oc-info) 38%, transparent); border-color: color-mix(in srgb, var(--oc-info) 38%, transparent); }
+  .ref.local { color: inherit; /* dynamic colors via --branch-color set inline */ }
 
   .ref.remote { background: color-mix(in srgb, var(--oc-info) 24%, transparent); border-color: color-mix(in srgb, var(--oc-info) 24%, transparent); color: var(--oc-info-text); }
   .ref.tag { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 24%, transparent); color: var(--oc-warning-text); }
@@ -187,9 +173,11 @@ export const refBadge = (name: string, kind: RefKind, head: boolean, offset: num
     cls += ' head-ref';
   } else if (kind === 'local') {
     const base = hashToBranchColorIndex(name);
-    // Adding the local position guarantees that adjacent refs on the same row never share a color when modulo 12.
-    const colorIdx = (base + offset) % 12;
-    cls += ` local branch-${colorIdx}`;
+    // Offset by local position in the row reduces adjacent-label collisions; with 24 hues this gives strong variety.
+    const hueIndex = (base + offset) % 24;
+    const hslColor = `hsl(${hueIndex * (360 / 24)}deg, 70%, 65%)`;
+    // Apply dynamic hue via custom property; CSS rule uses it for background/border with a mid-level opacity mix.
+    badge.style.setProperty('--branch-color', hslColor);
   } else if (kind === 'remote') {
     cls += ' remote';
   } else if (kind === 'tag') {
