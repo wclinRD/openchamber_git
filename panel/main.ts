@@ -140,6 +140,8 @@ let mutationErrorState: { sha: string; message?: string } | null = null;
 type CheckoutPending = { sha: string; refsAtCommit?: Array<{ name: string; kind: RefKind }>; targetIndex: number } | null;
 let checkoutPendingState: CheckoutPending = null;
 
+let rootClickBoundReset = false;
+
 class ServiceFailure extends Error {}
 
 const describeFailure = (code: string): string => {
@@ -549,56 +551,66 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   cherryPickBtn.addEventListener('click', () => { void doCherryPick(detail.hash); });
   mutationControls.append(cherryPickBtn);
 
-  const resetGroup = element('div', 'actions');
   const resetTitle = document.createElement('span') as HTMLSpanElement;
-  resetTitle.style.cssText = 'font-size:11px;margin-right:4px;';
+  resetTitle.style.cssText = 'font-size:11px;margin-right:6px;';
   resetTitle.textContent = 'Reset to this commit:';
-  resetGroup.append(resetTitle);
+  const resetContainer = element('div', 'reset-container');
+  resetContainer.append(resetTitle);
 
-  // Hard reset requires confirmation. We use window.confirm if available, else show status message
-  if (typeof window === 'undefined' || window.confirm) {
-    const hardBtn = document.createElement('button');
-    hardBtn.className = 'port';
-    hardBtn.type = 'button';
-    hardBtn.style.cssText = 'color:var(--oc-error);font-weight:bold;';
-    hardBtn.textContent = 'Hard reset (danger)';
-    hardBtn.title = 'Discard uncommitted changes and move branch pointer to this commit. This is irreversible if data was lost.';
-    hardBtn.addEventListener('click', () => {
-      const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard uncommitted changes and move branch pointer to this commit. Continue?') : false;
-      if (!safe) return;
-      void doReset(detail.hash, 'hard');
+  const resetBtn = document.createElement('button');
+  resetBtn.className = 'port';
+  resetBtn.type = 'button';
+  resetBtn.textContent = 'Reset to this commit…';
+  resetBtn.title = 'Choose soft, mixed or hard reset of the current branch to this commit';
+  resetContainer.append(resetBtn);
+
+  const popoverMenu = element('div', 'reset-popover');
+
+  const resetItems: Array<{ mode: 'soft' | 'mixed' | 'hard'; label: string; title?: string | null }> = [
+    { mode: 'soft', label: 'Soft — 保留暫存', title: 'Move branch pointer but keep working tree and staging area exactly as they are.' },
+    { mode: 'mixed', label: 'Mixed — 取消暫存變更', title: 'Move branch pointer but keep working tree changes, unstage them.' },
+    { mode: 'hard', label: 'Hard — 捨棄所有變更', title: 'Discard uncommitted changes and move branch pointer to this commit. This is irreversible if data was lost.' },
+  ];
+
+  for (const item of resetItems) {
+    const dropBtn = document.createElement('button');
+    dropBtn.className = 'reset-item' + (item.mode === 'hard' ? ' danger' : '');
+    dropBtn.type = 'button';
+    if (item.title) dropBtn.title = item.title;
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = item.label;
+    dropBtn.append(labelSpan);
+    const mode = item.mode;
+    dropBtn.addEventListener('click', () => {
+      popoverMenu.style.display = 'none';
+      if (mode === 'hard') {
+        const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard uncommitted changes and move branch pointer to this commit. Continue?') : false;
+        if (!safe) return;
+      }
+      void doReset(detail.hash, mode);
     });
-    resetGroup.append(hardBtn);
-
-    const mixedBtn = document.createElement('button');
-    mixedBtn.className = 'port';
-    mixedBtn.type = 'button';
-    mixedBtn.textContent = 'Mixed reset (keep index)';
-    mixedBtn.title = 'Move branch pointer but keep working tree and staging area changes.';
-    mixedBtn.addEventListener('click', () => { void doReset(detail.hash, 'mixed'); });
-    resetGroup.append(mixedBtn);
-
-    const softBtn = document.createElement('button');
-    softBtn.className = 'port';
-    softBtn.type = 'button';
-    softBtn.textContent = 'Soft reset (keep all)';
-    softBtn.title = 'Move branch pointer but keep working tree and staging area exactly as they are.';
-    softBtn.addEventListener('click', () => { void doReset(detail.hash, 'soft'); });
-    resetGroup.append(softBtn);
-  } else {
-    // Fallback without native confirm: show inline warning and "Confirm Hard" button with a simple prompt-like text state
-    const hint = element('div', 'error');
-    hint.textContent = 'Hard reset is dangerous; confirm by clearing all uncommitted changes first.';
-    const hardBtn = document.createElement('button');
-    hardBtn.className = 'port';
-    hardBtn.type = 'button';
-    hardBtn.style.cssText = 'color:var(--oc-error);font-weight:bold;';
-    hardBtn.textContent = 'Confirm Hard reset';
-    hardBtn.addEventListener('click', () => { void doReset(detail.hash, 'hard'); });
-    resetGroup.append(hint); resetGroup.append(hardBtn);
+    popoverMenu.append(dropBtn);
   }
 
-  mutationControls.append(resetGroup);
+  resetContainer.append(popoverMenu);
+  mutationControls.append(resetContainer);
+
+  let resetOpen = false;
+  resetBtn.addEventListener('click', () => {
+    if (resetOpen) { popoverMenu.style.display = 'none'; resetOpen = false; }
+    else {
+      document.querySelectorAll<HTMLElement>('#root .reset-popover').forEach((r) => (r.style.display = 'none'));
+      popoverMenu.style.display = 'flex';
+      resetOpen = true;
+    }
+  });
+
+  // Close all reset popovers when clicking outside the container.
+  if (!rootClickBoundReset) { rootClickBoundReset = true; document.addEventListener('click', (e: MouseEvent | Event) => {
+    if (!(e.target instanceof Element)) return;
+    if (e.target.closest('.reset-popover') || e.target.closest('.reset-container')) return;
+    document.querySelectorAll<HTMLElement>('#root .reset-popover').forEach((r) => (r.style.display = 'none'));
+  }, { passive: true }); }
 
   // If we have pending checkout refs, display selected targets after mutation controls.
   if (checkoutPendingState && checkoutPendingState.sha === commit.hash && checkoutPendingState.refsAtCommit) {
