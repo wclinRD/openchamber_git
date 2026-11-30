@@ -1,6 +1,6 @@
 # Git Graph Extension
 
-An OpenChamber extension that displays the current project's commit graph in the Work Status panel.
+An OpenChamber extension that displays the current project's commit graph in two surfaces — a full-window rail panel and a Work Status section next to the chat.
 
 ## Purpose
 
@@ -15,33 +15,43 @@ Helps users quickly see branch structure, recent commits, and open a commit's de
 - Three modes: current branch (auto), all branches, or manual ref list.
 - Per-commit detail expansion with diff view integration.
 - Commit preview popovers where the host supports them.
-- Read-only service that never blocks the user's Git commands.
+- Panel mutations: checkout, revert, cherry-pick and reset (checkout/revert/cherry-pick/reset).
+- Read-only by default, with non-blocking git calls that never block the user's own Git commands.
 
 ## Architecture
 
-### Surface
+### Surfaces
 
-Contributes a `statusSection` that appears as a Work Status section next to the chat. It uses a sandboxed iframe (`status/index.html` → `status/main.js`) and a host-bound local service (`service/main.js`).
+Contributes a rail panel (`panel/index.html` → `panel/main.js`) and a `statusSection` (`status/index.html` → `status/main.js`), each a sandboxed iframe that renders the commit graph. Both are backed by the same host-bound local service (`service/main.js`). The full design lives in `docs/design.md`, `docs/status.md` and `docs/panel.md`.
 
 ### Service
 
-The Node.js service runs on `127.0.0.1` with a Bearer token and exposes three read-only git endpoints:
+The Node.js service runs on `127.0.0.1` with a Bearer token and exposes read endpoints:
 
 - `GET /refs?directory=<path>` → returns branch, upstream, GitHub remote, and all refs.
 - `GET /log?directory=<path>&mode=<auto|all|manual>&refs=<manual-list>&limit=<n>` → returns recent commits and uncommitted count.
 - `GET /commit?directory=<path>&sha=<hash>` → returns commit detail (author, date, subject, body, files, insertions, deletions).
+- `GET /discover?directory=<path>` → returns nested repositories under the project.
+- `GET /git/ref-at?directory=<path>&sha=<hash>` → returns refs pointing at a commit.
+
+And mutation endpoints (the panel's write side):
+
+- `POST /mutation/checkout-ref` → `git checkout <ref>`
+- `POST /mutation/revert` → `git revert <sha>`
+- `POST /mutation/cherry-pick` → `git cherry-pick <sha>`
+- `POST /mutation/reset` → `git reset --{soft|mixed|hard} <sha>`
 
 Git commands use `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0` so they never block the user's own Git commands.
 
 ### Frontend
 
-`status/main.ts` coordinates:
+Both `panel/main.ts` and `status/main.ts` coordinate:
 
 - Parsing snapshots from the service with manual shape guards.
 - Lane-based commit graph layout (`status/graph.ts`).
 - SVG drawing of commit rows, connectors, and rails (`status/view.ts`).
 - Mode selection and per-commit detail expansion.
-- Commit preview popovers via `host.setPopover`.
+- Commit preview popovers via `host.setPopover` (status surface only).
 
 ### State Model
 
@@ -73,25 +83,34 @@ bun run build
 openchamber_git/
 ├── package.json
 ├── tsconfig.json
+├── panel/
+│   ├── index.html
+│   ├── main.ts
+│   └── main.js
 ├── status/
 │   ├── index.html
 │   ├── main.ts
+│   ├── main.js
 │   ├── graph.ts
 │   ├── view.ts
 │   └── commit-popover.ts
 ├── service/
-│   └── main.ts
+│   ├── main.ts
+│   └── main.js
 ├── scripts/
 │   └── build.ts
-└── doc/
+└── docs/
     ├── design.md
+    ├── status.md
+    ├── panel.md
     └── handover.md
 ```
 
 ## Build Output
 
+- `panel/main.js` → sandboxed iframe for the rail panel (full-window Git Graph view).
 - `status/main.js` → sandboxed iframe that renders the commit graph in the Work Status section.
-- `service/main.js` → Node.js local service that reads git history.
+- `service/main.js` → Node.js local service that reads git history and executes mutations.
 
 Commit both source and built outputs when publishing to the Extensions catalog.
 
@@ -103,7 +122,7 @@ Commit both source and built outputs when publishing to the Extensions catalog.
 
 ## Permissions
 
-The `statusSection` is `requiresProject: true`, so it only appears when a project is open. The service requires the `exec` permission for the `git` CLI.
+The `statusSection` is `requiresProject: true`, so it only appears when a project is open. The rail panel is contributed the same way. The service requires the `exec` permission for the `git` CLI.
 
 ## Updating
 
@@ -115,5 +134,5 @@ The `statusSection` is `requiresProject: true`, so it only appears when a projec
 
 - The frontend does not use Zod; it validates JSON with manual type guards.
 - Popover anchors are a no-op unless the host supports `popovers`.
-- The service is read-only and does not modify the working tree.
+- The service's mutation endpoints (checkout/revert/cherry-pick/reset) modify the working tree; all other endpoints are read-only.
 - Errors: `not-a-repo`, `no-git`, `unknown-commit`, `git-failed`.

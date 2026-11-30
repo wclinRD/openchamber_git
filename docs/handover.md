@@ -14,25 +14,34 @@ bun run build
 openchamber_git/
 ├── package.json
 ├── tsconfig.json
+├── panel/
+│   ├── index.html
+│   ├── main.ts
+│   └── main.js
 ├── status/
 │   ├── index.html
 │   ├── main.ts
+│   ├── main.js
 │   ├── graph.ts
 │   ├── view.ts
 │   └── commit-popover.ts
 ├── service/
-│   └── main.ts
+│   ├── main.ts
+│   └── main.js
 ├── scripts/
 │   └── build.ts
-└── doc/
+└── docs/
     ├── design.md
+    ├── status.md
+    ├── panel.md
     └── handover.md
 ```
 
 ## Build Output
 
+- `panel/main.js` → sandboxed iframe for the rail panel (full-window Git Graph view).
 - `status/main.js` → sandboxed iframe that renders the commit graph in the Work Status section.
-- `service/main.js` → Node.js local service that reads git history.
+- `service/main.js` → Node.js local service that reads git history and executes mutations (checkout/revert/cherry-pick/reset).
 
 Commit both source and built outputs when publishing to the Extensions catalog.
 
@@ -56,4 +65,4 @@ The `statusSection` is `requiresProject: true`, so it only appears when a projec
 
 - The frontend does not use Zod; it validates JSON with manual type guards.
 - Popover anchors are a no-op unless the host supports `popovers`.
-- The service is read-only and does not modify the working tree.
+- The service's mutation endpoints (checkout/revert/cherry-pick/reset) modify the working tree; all other endpoints are read-only.
