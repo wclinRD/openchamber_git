@@ -197,6 +197,7 @@ let publishingControls: string | null = null;
 const details = new Map<string, DetailState>();
 const popoverAnchors = new Set<{ dispose: () => void }>();
 let generation = 0;
+let everRendered = false; // true once the list has rendered at least once
 
 const POLL_INTERVAL_MS = 2_000;
 let pollTimer: number | null = null;
@@ -207,6 +208,8 @@ const clearPollTimer = () => {
     pollTimer = null;
   }
 };
+
+const commitsEqual = (a: Commit[], b: Commit[]): boolean => a.length === b.length && a.every((c, i) => c.hash === b[i]?.hash);
 
 const startPolling = () => {
   if (!directory) {
@@ -302,7 +305,7 @@ const attemptDiscovery = async (): Promise<DiscoveredRepo[] | null> => {
     selectedGitDir = null;
     note = null; // falls through to fallback message in load.
   }
-  commits = []; refs = null; openHash = null; details.clear();
+  commits = []; refs = null; openHash = null; details.clear(); everRendered = false;
   clearPollTimer();
   return parsed.repositories.length > 0 ? discoveredRepos : null;
 };
@@ -314,27 +317,47 @@ const loadDetailAt = async (hash: string, useDirectory?: string | null) => {
   if (known === 'ready' || known === 'loading') return;
   const dir = useDirectory !== undefined ? useDirectory : (selectedGitDir || directory);
   if (!dir) return;
+
   details.set(hash, { status: 'loading' });
-  render();
+  render(); // 先顯示載入中 placeholder，建立已展開的卡片容器。
+
   try {
     const detail = await ask('/commit', { directory: dir, sha: hash }, detailSchema);
     details.set(hash, { status: 'ready', detail });
+
+    // 如果仍展開同一筆 commit，只在該卡片內更新內容，避免全頁重繪閃爍。
+    const currentOpen = openHash === hash && commits.some(c => c.hash === hash);
+    if (currentOpen) updateOpenedDetailsCard(hash);
+
   } catch (error) {
     details.set(hash, { status: 'error', message: error instanceof ServiceFailure ? error.message : 'Could not read this commit.' });
+
+    const currentOpen = openHash === hash && commits.some(c => c.hash === hash);
+    if (currentOpen) updateOpenedDetailsCard(hash);
   }
-  render();
+};
+
+const updateOpenedDetailsCard = (hash: string) => {
+  const detailsRow = root.querySelector<HTMLElement>(`.commit.open .details`);
+  if (!detailsRow) return;
+  const card = detailsRow.querySelector<HTMLElement>('.card');
+  if (!card) return;
+  const commit = commits.find(c => c.hash === hash);
+  if (!commit) return;
+  card.replaceChildren();
+  renderDetail(card, commit);
 };
 
 const load = async () => {
   const current = ++generation;
   if (!directory) {
-    commits = []; note = 'Open a project to see its commits.'; render();
+    commits = []; note = 'Open a project to see its commits.'; render(); everRendered = false;
     clearPollTimer();
     return;
   }
 
   const useDirectory = selectedGitDir || directory;
-  if (commits.length === 0 && !selectedGitDir) note = 'Loading commits…';
+  if (!everRendered && commits.length === 0 && !selectedGitDir) note = 'Loading commits…';
 
   try {
     const [nextRefs, log] = await Promise.all([
@@ -342,20 +365,41 @@ const load = async () => {
       ask('/log', { directory: useDirectory!, mode, refs: [...picked].join(','), limit: '40' }, parseLog),
     ]);
     if (current !== generation) return;
+
+    const oldCommits = [...commits];
+    const prevUncommitted = uncommitted;
+
     refs = nextRefs;
     commits = log.commits;
     uncommitted = mode === 'manual' ? 0 : log.uncommitted;
+
+    const noContentChange = commitsEqual(oldCommits, log.commits) && prevUncommitted === uncommitted;
+
+    if (noContentChange && everRendered) {
+      // 內容沒有變化，保留現有狀態並跳過 re-render，避免不必要的閃爍。
+      return; // 現有的 poll timer 繼續從上次成功的載入運作
+    }
+
     note = commits.length === 0 && discoveredRepos === null ? 'No commits yet.' : null;
-    details.clear();
-    if (openHash && !commits.some((commit) => commit.hash === openHash)) openHash = null;
-    if (openHash) void loadDetailAt(openHash);
+
+    // 只清理已不在當前 commit list 的詳細資料，保留仍存在的細節狀態，避免卡片重新載入造成的閃爍。
+    const commitHashes = new Set(commits.map(c => c.hash));
+    for (const [hash] of details) { if (!commitHashes.has(hash)) details.delete(hash); }
+
+    if (openHash && !commits.some((commit) => commit.hash === openHash)) {
+      openHash = null;
+    } else if (openHash && details.get(openHash)?.status !== 'ready') {
+      void loadDetailAt(openHash);
+    }
+
     startPolling();
 
     // Always sync status controls after reading successful history so a newly-discovered selector is visible.
     if (statusControlsSupported) publishStatusControls();
+    everRendered = true;
   } catch (error) {
     if (current !== generation) return;
-    commits = []; openHash = null; details.clear();
+    commits = []; openHash = null; details.clear(); everRendered = false;
     let message: string | null = error instanceof ServiceFailure ? error.message : 'Could not read the git history.';
     // If the failure is "not-a-repo" and discovery has not already been attempted, try scanning subdirectories.
     if (message === 'This project is not a git repository.' && selectedGitDir === null) {
@@ -543,7 +587,7 @@ const handleRepositorySelectorChange = (value: string): void => {
   const chosen = discoveredRepos?.find((repo) => repo.label === value);
   if (!chosen || chosen.dir === selectedGitDir) return;
   selectedGitDir = chosen.dir;
-  commits = []; refs = null; openHash = null; details.clear(); picked = new Set();
+  commits = []; refs = null; openHash = null; details.clear(); picked = new Set(); everRendered = false;
   note = 'Loading commits…';
   publishStatusControls();
   void load().catch(() => undefined);
@@ -732,7 +776,7 @@ host.onDirectory((next) => {
   statusControlsActive = false;
   selectedGitDir = null;
   discoveredRepos = null;
-  commits = []; refs = null; openHash = null; details.clear();
+  commits = []; refs = null; openHash = null; details.clear(); everRendered = false;
   stopStatus();
   void (async () => {
     if (next) await loadPrefs(next, deviceStorageSupported);
