@@ -29,14 +29,15 @@ service/main.js (Node, 127.0.0.1, Bearer token, exec git)
 
 Panel bootstrap (module level of `panel/main.ts`):
 
-- `host.onReady(...)` → `applyHostReady(...)` then calls `startStatus()` (**never defined — see defects**).
+- `host.onReady(...)` → `applyHostReady(...)` only (the module-level `onDirectory`/`onSessionLifecycle`/`onServiceEvent` and the module-level `render()` do the real bootstrap).
 - `host.onDirectory(...)` → loads prefs, resets state, calls `load()`.
 - `host.onSessionLifecycle(...)` → reloads after an agent turn completes.
+- `host.onServiceEvent(...)` → reloads on the `git-changed` push from the service (same mechanism as the status section).
 - Module-level `render()` paints the initial "Loading commits…" note.
 
-`load()` (`panel/main.ts:388`) does the real work: `/refs` + `/log` (limit 40), then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`. This is the same pattern as the status section's anti-flicker fix (commits `5d3837a`/`e191cc8`, ported to status in `ab1e13e`).
+`load()` (`panel/main.ts:387`) does the real work: `/refs` + `/log` (limit 40), then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`. This is the same pattern as the status section's anti-flicker fix (commits `5d3837a`/`e191cc8`, ported to status in `ab1e13e`).
 
-2-second polling (`POLL_INTERVAL_MS = 2_000`) keeps the view live; `noContentChange` early-return avoids re-rendering when nothing changed.
+2-second polling (`POLL_INTERVAL_MS = 2_000`) keeps the view live as a floor; `noContentChange` early-return avoids re-rendering when nothing changed. On top of it, the service pushes a `git-changed` event to the frames after an agent turn ends (`contributes.sessionEvents` → `POST /session-events` → `emit('git-changed', { directory })`), and the frame reloads immediately on receipt (`host.onServiceEvent`). The push is best-effort — a human `git commit` in a terminal, or an emit failure, is still caught by the next poll tick. The event is ignored for a different project's directory.
 
 ## What it currently does
 
@@ -44,54 +45,35 @@ Panel bootstrap (module level of `panel/main.ts`):
 - Mode tabs: Auto (current branch vs upstream) / All / Manual (radio-selected refs), with persisted prefs (`prefsKey(directory)`, device-storage aware).
 - Nested-repo discovery with a header `<select>` (`/discover`), auto-selecting the first repo.
 - Per-commit expandable detail card: full subject, body, author/email, relative + absolute date, files/+/- stats, hash with copy button, "Open diff" (`host.openCommit`), "Open on GitHub" (`host.openUrl`).
-- Mutations (`panel/main.ts:171-219`):
+- Mutations (`panel/main.ts:167-218`), each followed by a reload of the list:
   - **Checkout branch/tag** — `/git/ref-at` lists refs pointing at the commit; each is a button (`checkout-ref` mutation).
   - **Revert** — `/mutation/revert` (auto-commit).
   - **Cherry-pick** — `/mutation/cherry-pick` (auto-commit).
   - **Reset** — `/mutation/reset` with soft/mixed/hard popover; hard reset asks `window.confirm` first.
-- Detail card updates **in place** on load completion (`updateOpenedDetailsCard`, `panel/main.ts:377`) instead of re-rendering the whole list.
+- Detail card updates **in place** on load completion (`updateOpenedDetailsCard`, `panel/main.ts:376`) instead of re-rendering the whole list.
 
 ## Critical defects (2026-11-30 review)
 
-### D1 — `startStatus()` is called but never defined (`panel/main.ts:22`)
+### D1 — `startStatus()` is called but never defined (`panel/main.ts:22`) — FIXED
 
-`panel/main.ts:22` calls `startStatus()`. The function is defined in `status/main.ts` (the whole app is wrapped in `const startStatus = (): void => { … }`), but **panel has no such wrapper and no definition**. Built bundle `panel/main.js` contains 1 call site and 0 definitions.
+`panel/main.ts:22` called `startStatus()`, which was never defined in the panel (it is defined in `status/main.ts`, where the whole app is wrapped in `const startStatus = (): void => { … }`). The dead call was removed along with the vestigial `started` guard; the panel bootstraps entirely through the module-level `onDirectory`/`onSessionLifecycle`/`onServiceEvent` wiring and the module-level `render()`.
 
-Runtime consequence (verified against `@openchamber/sdk` `host.js`): the host emits `ready` through `emit()`, which `try/catch`es each listener individually — so the panel still works (the module-level `host.onDirectory`/`host.onSessionLifecycle` and module-level `render()` do the real bootstrap). But every startup throws `ReferenceError: startStatus is not defined` (console noise), and any future code added inside a `startStatus` definition would silently never run. The `started` guard at line 20 is vestigial.
+### D2 — `panel/main.ts` is never typechecked (9 strict errors) — FIXED
 
-Fix: remove the dead call (and the `started` guard), or define `startStatus()` and actually call the bootstrap through it.
+`tsconfig.json` `include` now covers `panel/**/*` (alongside `status/**/*` and `service/**/*`). The 9 strict errors were fixed: the dead `startStatus()` call (D1), `commitsEqual` uses `b[i]?.hash`, and the checkout-ref loop guards a missing `item` with `if (!item) continue`. `bun run typecheck` is clean.
 
-### D2 — `panel/main.ts` is never typechecked (9 strict errors)
+### D3 — Mutation errors are silently swallowed — PARTIALLY FIXED
 
-`tsconfig.json` `include` is `["status/**/*", "service/**/*"]` — panel is excluded. With the same strict flags as status:
+`let mutationErrorState: { sha: string; message?: string } | null = null;` is now read by the card's `status` div (`renderDetail` shows `mutationErrorState.message` for the commit whose button was clicked). `doRevert`/`doCherryPick`/`doReset` now call `load()` afterwards, same as `doCheckout`, so the list reflects the mutation immediately.
 
-```
-panel/main.ts(22,3):    error TS2304: Cannot find name 'startStatus'.
-panel/main.ts(251,115): error TS2532: Object is possibly 'undefined'.   // commitsEqual: b[i].hash
-panel/main.ts(662,41):  error TS18048: 'item' is possibly 'undefined'.   // refsAtCommit[i]
-panel/main.ts(664,11):  error TS18048: 'item' is possibly 'undefined'.
-panel/main.ts(664,65):  error TS18048: 'item' is possibly 'undefined'.
-panel/main.ts(665,21):  error TS18048: 'item' is possibly 'undefined'.
-panel/main.ts(669,42):  error TS18048: 'item' is possibly 'undefined'.
-panel/main.ts(671,85):  error TS18048: 'item' is possibly 'undefined'.
-panel/main.ts(671,96):  error TS18048: 'item' is possibly 'undefined'.
-```
-
-This is exactly why D1 survived: nothing in CI/typecheck ever reads the panel. Fix: add `panel/**/*` to tsconfig include and fix the 9 errors.
-
-### D3 — Mutation errors are silently swallowed
-
-`let mutationErrorState: { sha: string; message?: string } | null = null;` (line 139) is set in three places (`doMutation` catch, line 181; `fetchCheckoutRefs` catch, line 200) but is **never read by any render path**. Revert/cherry-pick/reset/checkout failures therefore show nothing.
-
-Additional problems:
+Still open:
 
 - The service (`service/main.ts:105-118`) returns only generic failure codes (`git-failed`, etc.) — never stderr — so even a wired-up error would display `git-failed` instead of a readable message.
-- `doRevert`/`doCherryPick`/`doReset` never call `load()` afterwards (only `doCheckout` does) — the list refreshes only via the 2-second poll.
 - There is no success feedback at all (no `host.toast` call anywhere).
 
 ### D4 — Dead code on the panel surface
 
-- `ResizeObserver` + `host.setHeight()` (`panel/main.ts:807-812`): `host.setHeight` is ignored on non-`status` surfaces ("Other surfaces fill their host chrome and ignore it"), so the observer only measures and discards.
+- `ResizeObserver` + `host.setHeight()` (`panel/main.ts:810-815`): `host.setHeight` is ignored on non-`status` surfaces ("Other surfaces fill their host chrome and ignore it"), so the observer only measures and discards.
 - The `started` guard + `startStatus()` call (D1).
 
 ## Functional gaps for a complete Git UI

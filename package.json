@@ -6,6 +6,9 @@
   "description": "Work Status section that displays the current project's commit graph",
   "openchamber": {
     "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.8.0"
+    },
     "contributes": {
       "panel": {
         "id": "git-graph",
@@ -28,6 +31,11 @@
             "git"
           ]
         }
+      },
+      "sessionEvents": {
+        "events": [
+          "turn-finished"
+        ]
       }
     }
   },
@@ -36,7 +44,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@openchamber/sdk": "^2.3.3",
+    "@openchamber/sdk": "^2.8.2",
     "@types/bun": "^1.4.2",
     "typescript": "^5.9.2"
   }

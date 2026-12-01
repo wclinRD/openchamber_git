@@ -15,6 +15,6 @@
     "allowSyntheticDefaultImports": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["status/**/*", "service/**/*"],
+  "include": ["status/**/*", "panel/**/*", "service/**/*"],
   "exclude": ["node_modules"]
 }

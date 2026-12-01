@@ -41,7 +41,7 @@ openchamber_git/
 
 - `panel/main.js` → sandboxed iframe for the rail panel (full-window Git Graph view).
 - `status/main.js` → sandboxed iframe that renders the commit graph in the Work Status section.
-- `service/main.js` → Node.js local service that reads git history and executes mutations (checkout/revert/cherry-pick/reset).
+- `service/main.js` → Node.js local service that reads git history, executes mutations (checkout/revert/cherry-pick/reset), and delivers `POST /session-events` (pushing a `git-changed` event to the frames when an agent turn finishes).
 
 Commit both source and built outputs when publishing to the Extensions catalog.
 
@@ -66,3 +66,5 @@ The `statusSection` is `requiresProject: true`, so it only appears when a projec
 - The frontend does not use Zod; it validates JSON with manual type guards.
 - Popover anchors are a no-op unless the host supports `popovers`.
 - The service's mutation endpoints (checkout/revert/cherry-pick/reset) modify the working tree; all other endpoints are read-only.
+- The `git-changed` push only fires for agent-driven turns (`turn-finished`); commits made outside the agent (e.g. a human `git commit` in a terminal) are caught by the 2-second poll only.
+- The manifest declares `engines.openchamber: ">=2.8.0"` (required by `contributes.sessionEvents`); older hosts drop the key silently.

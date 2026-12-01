@@ -14,12 +14,8 @@ if (!root) throw new Error('Missing root');
 const style = document.createElement('style');
 style.textContent = STYLE;
 document.head.append(style);
-let started = false;
 host.onReady((context) => {
   applyHostReady(context, document.documentElement);
-  if (started) return;
-  started = true;
-  startStatus();
 });
 
 // ----- Service answers, parsed at the boundary -----
@@ -208,14 +204,17 @@ const doCheckout = async (sha: string, targetName: string, kind: RefKind): Promi
 
 const doRevert = async (sha: string): Promise<void> => {
   await doMutation('/mutation/revert', { directory: (selectedGitDir || directory!)!, sha }, sha);
+  void load().catch(() => undefined);
 };
 
 const doCherryPick = async (sha: string): Promise<void> => {
   await doMutation('/mutation/cherry-pick', { directory: (selectedGitDir || directory!)!, sha }, sha);
+  void load().catch(() => undefined);
 };
 
 const doReset = async (sha: string, mode: 'hard' | 'mixed' | 'soft'): Promise<void> => {
   await doMutation('/mutation/reset', { directory: (selectedGitDir || directory!)!, sha, mode }, sha);
+  void load().catch(() => undefined);
 };
 
 // ----- State -----
@@ -248,7 +247,7 @@ const clearPollTimer = () => {
   }
 };
 
-const commitsEqual = (a: Commit[], b: Commit[]): boolean => a.length === b.length && a.every((c, i) => c.hash === b[i].hash);
+const commitsEqual = (a: Commit[], b: Commit[]): boolean => a.length === b.length && a.every((c, i) => c.hash === b[i]?.hash);
 
 const startPolling = () => {
   if (!directory) {
@@ -545,6 +544,9 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   });
   const actions = element('div', 'actions');
   const status = element('div', 'error');
+  if (mutationErrorState && mutationErrorState.sha === commit.hash) {
+    status.textContent = mutationErrorState.message ?? 'Git operation failed.';
+  }
   const openDiff = document.createElement('button');
   openDiff.className = 'port';
   openDiff.type = 'button';
@@ -659,6 +661,7 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
     const list = element('div', 'actions');
     for (let i = 0; i < checkoutPendingState.refsAtCommit.length; i++) {
       const item = checkoutPendingState.refsAtCommit[i];
+      if (!item) continue;
       const label = element('span', '', item.name);
       let kindText = 'branch';
       if (item.kind === 'remote') kindText = 'remote'; else if (item.kind === 'tag') kindText = 'tag';
@@ -844,6 +847,20 @@ host.onSessionLifecycle((event) => {
   const finished = lastPhase === 'started' && event.phase === 'completed';
   lastPhase = event.phase as 'started' | 'completed';
   if (finished) void load();
+});
+
+// The service pushes a `git-changed` event when an agent turn that may have
+// committed finishes; reload right away instead of waiting for the poll.
+const eventDirectory = (data: unknown): string | null => {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  const dir = (data as Record<string, unknown>).directory;
+  return typeof dir === 'string' ? dir : null;
+};
+host.onServiceEvent((event) => {
+  if (event.topic !== 'git-changed') return;
+  const dir = eventDirectory(event.data);
+  if (dir && dir !== directory) return; // another project's turn; ignore
+  void load().catch(() => undefined);
 });
 
 render();

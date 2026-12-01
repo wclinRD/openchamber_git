@@ -795,5 +795,19 @@ host.onSessionLifecycle((event) => {
   if (finished) void load();
 });
 
+// The service pushes a `git-changed` event when an agent turn that may have
+// committed finishes; reload right away instead of waiting for the poll.
+const eventDirectory = (data: unknown): string | null => {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  const dir = (data as Record<string, unknown>).directory;
+  return typeof dir === 'string' ? dir : null;
+};
+host.onServiceEvent((event) => {
+  if (event.topic !== 'git-changed') return;
+  const dir = eventDirectory(event.data);
+  if (dir && dir !== directory) return; // another project's turn; ignore
+  void load().catch(() => undefined);
+});
+
 render();
 };

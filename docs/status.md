@@ -18,9 +18,10 @@ Bootstrap (the whole app is wrapped in `const startStatus = (): void => { … }`
 
 - `host.onReady` (`status/main.ts:18`) → `applyHostReady(...)`; if `context.surface === 'popover'` → `startCommitPopover(root, host, context)` and return early; otherwise `startStatus()`.
 - Inside the wrapper: `host.onStatusControl(...)` handles `header-refresh` (→ `load()`) and `header-mode` (→ `setMode()`).
-- Module-level `host.onDirectory` (`status/main.ts:769`) → resets state, loads prefs, publishes controls, calls `load()`.
-- Module-level `host.onSessionLifecycle` (`status/main.ts:792`) → reloads after an agent turn completes.
-- Module-level `render()` (`status/main.ts:798`) paints the initial view.
+- Module-level `host.onDirectory` → resets state, loads prefs, publishes controls, calls `load()`.
+- Module-level `host.onSessionLifecycle` → reloads after an agent turn completes.
+- Module-level `host.onServiceEvent` (`status/main.ts:805`) → reloads on the `git-changed` push from the service (see below).
+- Module-level `render()` paints the initial view.
 
 `load()` (`status/main.ts:351`) does the real work: `/refs` + `/log` (limit 40) via `Promise.all`, then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`.
 
@@ -30,7 +31,7 @@ Anti-flicker contract (ported from the panel in `ab1e13e`, built on `5d3837a`/`e
 - `everRendered` is reset in every error/discovery/directory-change path that re-seeds state.
 - `details` is pruned instead of cleared, and `updateOpenedDetailsCard()` (`status/main.ts:340`) refreshes the open card in place.
 
-2-second polling (`POLL_INTERVAL_MS = 2_000`) keeps the view live; `stopStatus()` (`status/main.ts:226`) clears the timer and disposes popover anchors.
+2-second polling (`POLL_INTERVAL_MS = 2_000`) keeps the view live as a floor; `stopStatus()` clears the timer and disposes popover anchors. On top of it, the service pushes a `git-changed` event to the frames after an agent turn ends (`contributes.sessionEvents` → `POST /session-events` → `emit('git-changed', { directory })`), and the frame reloads immediately on receipt (`host.onServiceEvent`). The push is best-effort — a human `git commit` in a terminal, or an emit failure, is still caught by the next poll tick. The event is ignored for a different project's directory.
 
 Host controls (`status/main.ts:436-477`):
 
@@ -53,7 +54,7 @@ Popover surface (`status/commit-popover.ts`): `startCommitPopover(root, host, co
 - Nested-repo discovery with a header `<select>` (`/discover`), auto-selecting the first repo.
 - Per-commit expandable detail card: full subject, body, author/email, relative + absolute date, files/+/- stats, hash with copy button, "Open diff" (`host.openCommit`), "Open on GitHub" (`host.openUrl`).
 - In-place card update on load completion instead of re-rendering the whole list.
-- 2-second polling + session-lifecycle reload + `ResizeObserver` → `host.setHeight`.
+- 2-second polling + service-pushed `git-changed` reload + session-lifecycle reload + `ResizeObserver` → `host.setHeight`.
 - Commit preview popover via the host popover surface.
 
 ## Known issues / notes (2026-11-30 review)

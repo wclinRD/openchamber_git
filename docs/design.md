@@ -24,7 +24,9 @@ The Node.js service runs on `127.0.0.1` with a Bearer token. Read endpoints:
 - `GET /discover?directory=<path>` → returns nested repositories found under the project (for the panel/status repo selector).
 - `GET /git/ref-at?directory=<path>&sha=<hash>` → returns refs pointing at a commit (for checkout).
 
-Mutations (the panel's write side, `service/main.ts:297-327`):
+Session-event delivery (`POST /session-events`, `service/main.ts`): the manifest declares `contributes.sessionEvents` (`events: ["turn-finished"]`), so OpenChamber posts one request per agent turn that ends idle. The service parses the body with `readSessionEventRequest` from `@openchamber/sdk`, then — for a `turn-finished` — emits a `git-changed` event to the frames (`createServiceHost({ env: process.env }).emit`) so the panel/status reload immediately instead of waiting for the 2-second poll. A parse failure answers HTTP 400; an emit failure is logged and answered `{ ok: true }` anyway (the push is best-effort and the poll is the floor). The service needs no panel or background entry for this; `engines.openchamber: ">=2.8.0"` guarantees a host that understands the key.
+
+Mutations (the panel's write side, `service/main.ts`):
 
 - `POST /mutation/checkout-ref` → `git checkout <ref>` (local branch, remote branch or tag).
 - `POST /mutation/revert` → `git revert <sha>` (auto-commit).
@@ -45,6 +47,8 @@ Both surfaces share the graph algorithm and drawing primitives and are hand-main
   - Mode selection (auto/current branch, all, manual), host-rendered header controls and the nested-repo selector.
   - Per-commit detail expansion with diff view integration (`host.openCommit`).
   - Commit preview popover via the host popover surface.
+
+Refresh is event-driven on top of polling: the service pushes `git-changed` to the frames via `onServiceEvent` after an agent turn finishes (commits land during turns), and both frames also poll every 2 seconds as a floor — which is also the only path for commits made outside the agent (e.g. a human `git commit` in a terminal).
 
 ### State Model
 

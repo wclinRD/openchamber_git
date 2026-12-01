@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
 import * as fs from 'node:fs';
+import { createServiceHost, readSessionEventRequest } from '@openchamber/sdk';
 
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
@@ -37,7 +38,8 @@ type Answer =
   | Refs
   | CommitDetail
   | { error: Failure }
-  | { ok: true };
+  | { ok: true }
+  | { ok: false; error: Failure };
 type GitResult = { ok: true; stdout: string } | { ok: false; failure: Failure };
 type RefsResult = { ok: true; value: Refs } | { ok: false; failure: Failure };
 type RevisionsResult = { ok: true; revisions: string[] } | { ok: false; failure: Failure };
@@ -94,6 +96,13 @@ const discoverNestedRepos = (root: string): DiscoveredRepo[] => {
   scan(root, 0);
   return found.slice(0, MAX_DISCOVERED).sort((a, b) => a.label.localeCompare(b.label));
 };
+
+const readBody = (req: http.IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => resolve(body));
+  req.on('error', reject);
+});
 
 const json = (res: http.ServerResponse, status: number, body: Answer | { repositories?: DiscoveredRepo[] }): void => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -292,6 +301,25 @@ const server = http.createServer(async (req, res) => {
         const repos = discoverNestedRepos(directory);
         json(res, 200, { repositories: repos }); return;
       }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/session-events') {
+      // The host posts one request per subscribed session event (see contributes.sessionEvents).
+      // A turn-finished may have landed a commit, so push a change event to the frames.
+      let rawBody = '';
+      try { rawBody = await readBody(req); } catch { json(res, 400, { ok: false, error: 'bad-request' }); return; }
+      const request = readSessionEventRequest(rawBody);
+      if (!request) { json(res, 400, { ok: false, error: 'bad-request' }); return; }
+      if (request.event.type === 'turn-finished') {
+        try {
+          const serviceHost = createServiceHost({ env: process.env });
+          await serviceHost.emit('git-changed', { directory: request.event.project.directory });
+        } catch (err) {
+          // The push is best-effort; the 2s poll is the floor. Do not fail the delivery.
+          console.error('session-events emit failed:', err);
+        }
+      }
+      json(res, 200, { ok: true }); return;
     }
 
     if (req.method === 'POST' && url.pathname.startsWith('/mutation/')) {
