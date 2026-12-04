@@ -580,11 +580,11 @@ var mutationCheckoutRef = async (directory, targetName, kind) => {
   return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
 };
 var mutationRevert = async (directory, sha) => {
-  const result = await git(directory, ["revert", sha]);
+  const result = await git(directory, ["revert", "--no-edit", sha]);
   return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
 };
 var mutationCherryPick = async (directory, sha) => {
-  const result = await git(directory, ["cherry-pick", sha]);
+  const result = await git(directory, ["cherry-pick", "--no-edit", sha]);
   return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
 };
 var mutationReset = async (directory, sha, mode) => {

@@ -338,12 +338,12 @@ const mutationCheckoutRef = async (directory: string, targetName: string, kind: 
 };
 
 const mutationRevert = async (directory: string, sha: string): Promise<MutationResult> => {
-  const result = await git(directory, ['revert', sha]);
+  const result = await git(directory, ['revert', '--no-edit', sha]);
   return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
 };
 
 const mutationCherryPick = async (directory: string, sha: string): Promise<MutationResult> => {
-  const result = await git(directory, ['cherry-pick', sha]);
+  const result = await git(directory, ['cherry-pick', '--no-edit', sha]);
   return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
 };
 
