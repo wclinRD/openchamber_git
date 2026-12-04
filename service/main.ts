@@ -54,6 +54,39 @@ type DiscoveredRepo = {
 
 const MAX_DISCOVERED = 30;
 
+// Watch working trees to push `git-changed` events in real time. Started lazily
+// for any directory the panel asks about; debounced to coalesce bursts.
+const watchers = new Map<string, fs.FSWatcher>();
+const watchTimers = new Map<string, NodeJS.Timeout>();
+
+const scheduleChangeEvent = (directory: string) => {
+  const existing = watchTimers.get(directory);
+  if (existing) clearTimeout(existing);
+  watchTimers.set(directory, setTimeout(() => {
+    watchTimers.delete(directory);
+    void createServiceHost({ env: process.env }).emit('git-changed', { directory }).catch((err) => {
+      console.error('git-changed emit failed:', err);
+    });
+  }, 400));
+};
+
+const watchDirectory = (directory: string) => {
+  if (watchers.has(directory)) return;
+  try {
+    const watcher = fs.watch(directory, { recursive: true }, (_eventType, filename) => {
+      if (filename && filename.split(path.sep).includes('node_modules')) return;
+      scheduleChangeEvent(directory);
+    });
+    watchers.set(directory, watcher);
+    watcher.on('error', () => {
+      watchers.delete(directory);
+      watcher.close();
+    });
+  } catch {
+    // Unwatchable directory (e.g. permission denied) — the 2s poll remains as fallback.
+  }
+};
+
 const discoverNestedRepos = (root: string): DiscoveredRepo[] => {
   const found: DiscoveredRepo[] = [];
 
@@ -293,6 +326,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const directory = url.searchParams.get('directory') ?? '';
+    if (path.isAbsolute(directory)) watchDirectory(directory);
 
     if (req.method === 'GET' && url.pathname === '/discover') {
       if (!path.isAbsolute(directory)) {

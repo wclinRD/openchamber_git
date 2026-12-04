@@ -300,6 +300,35 @@ var SHA = /^[0-9a-f]{7,64}$/i;
 var LOG_FORMAT = ["%H", "%P", "%an", "%ar", "%aI", "%D", "%s"].join("%x1f") + "%x1e";
 var SHOW_FORMAT = ["%H", "%P", "%an", "%ae", "%ar", "%aI", "%s", "%b"].join("%x1f");
 var MAX_DISCOVERED = 30;
+var watchers = new Map;
+var watchTimers = new Map;
+var scheduleChangeEvent = (directory) => {
+  const existing = watchTimers.get(directory);
+  if (existing)
+    clearTimeout(existing);
+  watchTimers.set(directory, setTimeout(() => {
+    watchTimers.delete(directory);
+    createServiceHost({ env: process.env }).emit("git-changed", { directory }).catch((err) => {
+      console.error("git-changed emit failed:", err);
+    });
+  }, 400));
+};
+var watchDirectory = (directory) => {
+  if (watchers.has(directory))
+    return;
+  try {
+    const watcher = fs.watch(directory, { recursive: true }, (_eventType, filename) => {
+      if (filename && filename.split(path.sep).includes("node_modules"))
+        return;
+      scheduleChangeEvent(directory);
+    });
+    watchers.set(directory, watcher);
+    watcher.on("error", () => {
+      watchers.delete(directory);
+      watcher.close();
+    });
+  } catch {}
+};
 var discoverNestedRepos = (root) => {
   const found = [];
   try {
@@ -531,6 +560,8 @@ var server = http.createServer(async (req, res) => {
       return;
     }
     const directory = url.searchParams.get("directory") ?? "";
+    if (path.isAbsolute(directory))
+      watchDirectory(directory);
     if (req.method === "GET" && url.pathname === "/discover") {
       if (!path.isAbsolute(directory)) {
         json(res, 400, { error: "bad-request" });
