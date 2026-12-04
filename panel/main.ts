@@ -136,7 +136,6 @@ let mutationErrorState: { sha: string; message?: string } | null = null;
 type CheckoutPending = { sha: string; refsAtCommit?: Array<{ name: string; kind: RefKind }>; targetIndex: number } | null;
 let checkoutPendingState: CheckoutPending = null;
 
-let rootClickBoundReset = false;
 
 class ServiceFailure extends Error {}
 
@@ -608,7 +607,7 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   resetBtn.title = 'Choose soft, mixed or hard reset of the current branch to this commit';
   resetContainer.append(resetBtn);
 
-  const popoverMenu = element('div', 'reset-popover');
+  const resetMenu = element('div', 'reset-popover');
 
   const resetItems: Array<{ mode: 'soft' | 'mixed' | 'hard'; label: string; title?: string | null }> = [
     { mode: 'soft', label: 'Soft — 保留暫存', title: 'Move branch pointer but keep working tree and staging area exactly as they are.' },
@@ -626,35 +625,24 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
     dropBtn.append(labelSpan);
     const mode = item.mode;
     dropBtn.addEventListener('click', () => {
-      popoverMenu.style.display = 'none';
+      resetMenu.style.display = 'none';
       if (mode === 'hard') {
         const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard uncommitted changes and move branch pointer to this commit. Continue?') : false;
         if (!safe) return;
       }
       void doReset(detail.hash, mode);
     });
-    popoverMenu.append(dropBtn);
+    resetMenu.append(dropBtn);
   }
 
-  resetContainer.append(popoverMenu);
+  resetContainer.append(resetMenu);
   mutationControls.append(resetContainer);
 
   let resetOpen = false;
   resetBtn.addEventListener('click', () => {
-    if (resetOpen) { popoverMenu.style.display = 'none'; resetOpen = false; }
-    else {
-      document.querySelectorAll<HTMLElement>('#root .reset-popover').forEach((r) => (r.style.display = 'none'));
-      popoverMenu.style.display = 'flex';
-      resetOpen = true;
-    }
+    resetOpen = !resetOpen;
+    resetMenu.style.display = resetOpen ? 'flex' : 'none';
   });
-
-  // Close all reset popovers when clicking outside the container.
-  if (!rootClickBoundReset) { rootClickBoundReset = true; document.addEventListener('click', (e: MouseEvent | Event) => {
-    if (!(e.target instanceof Element)) return;
-    if (e.target.closest('.reset-popover') || e.target.closest('.reset-container')) return;
-    document.querySelectorAll<HTMLElement>('#root .reset-popover').forEach((r) => (r.style.display = 'none'));
-  }, { passive: true }); }
 
   // If we have pending checkout refs, display selected targets after mutation controls.
   if (checkoutPendingState && checkoutPendingState.sha === commit.hash && checkoutPendingState.refsAtCommit) {

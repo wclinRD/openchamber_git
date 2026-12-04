@@ -330,8 +330,8 @@ ${Sr}`;var hr="oc-sdk-ui-style",Qe=(e)=>{while(e.firstChild)e.removeChild(e.firs
   .card .actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
   .card .error { color: var(--oc-error-text); }
 
-  .reset-container { position: relative; display: inline-flex; align-items: center; }
-  .reset-popover { position: absolute; left: 0; top: calc(100% + 4px); background: var(--oc-elevated); border: 1px solid var(--oc-border); color: var(--oc-elevated-fg); border-radius: 6px; box-shadow: 0 4px 12px color-mix(in srgb, var(--oc-primary) 30%, transparent); padding: 6px; z-index: 999; display: none; flex-direction: column; gap: 4px; min-width: 136px; }
+  .reset-container { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex-basis: 100%; }
+  .reset-popover { display: none; flex-direction: column; gap: 4px; width: 100%; padding: 4px 0 0; box-sizing: border-box; }
   .reset-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 4px; background: transparent; text-align: left; width: 100%; }
   .reset-item:hover { background: var(--oc-hover); color: var(--oc-elevated-fg); }
   .reset-item.danger { color: var(--oc-error-text); font-weight: 600; }
