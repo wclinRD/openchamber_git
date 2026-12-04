@@ -216,22 +216,26 @@ const fetchCheckoutRefs = async (sha: string, useDirectory?: string | null): Pro
 
 const doCheckout = async (sha: string, targetName: string, kind: RefKind): Promise<void> => {
   await doMutation('/mutation/checkout-ref', { directory: (selectedGitDir || directory!)!, sha, refName: targetName, refKind: kind }, sha);
-  void load().catch(() => undefined);
+  await load().catch(() => undefined);
+  render(); // 強制 re-render：mutation 後 commit 清單可能相同，early-return 會跳過畫面更新
 };
 
 const doRevert = async (sha: string): Promise<void> => {
   await doMutation('/mutation/revert', { directory: (selectedGitDir || directory!)!, sha }, sha);
-  void load().catch(() => undefined);
+  await load().catch(() => undefined);
+  render();
 };
 
 const doCherryPick = async (sha: string): Promise<void> => {
   await doMutation('/mutation/cherry-pick', { directory: (selectedGitDir || directory!)!, sha }, sha);
-  void load().catch(() => undefined);
+  await load().catch(() => undefined);
+  render();
 };
 
 const doReset = async (sha: string, mode: 'hard' | 'mixed' | 'soft'): Promise<void> => {
   await doMutation('/mutation/reset', { directory: (selectedGitDir || directory!)!, sha, mode }, sha);
-  void load().catch(() => undefined);
+  await load().catch(() => undefined);
+  render(); // hard reset 後 branch 指標移動，commit 清單可能相同，early-return 會讓畫面停在舊狀態
 };
 
 // ----- State -----
