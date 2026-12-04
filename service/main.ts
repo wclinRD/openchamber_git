@@ -349,7 +349,14 @@ const mutationCherryPick = async (directory: string, sha: string): Promise<Mutat
 
 const mutationReset = async (directory: string, sha: string, mode: 'hard' | 'mixed' | 'soft'): Promise<MutationResult> => {
   const result = await git(directory, ['reset', `--${mode}`, sha]);
-  return result.ok ? { ok: true } : { status: failureStatus(result.failure), body: { error: result.failure } };
+  if (!result.ok) return { status: failureStatus(result.failure), body: { error: result.failure } };
+  // A hard reset leaves untracked files behind; "捨棄所有更變" means removing them too.
+  // Ignored files are kept (git clean without -x).
+  if (mode === 'hard') {
+    const clean = await git(directory, ['clean', '-fd']);
+    if (!clean.ok) return { status: failureStatus(clean.failure), body: { error: clean.failure } };
+  }
+  return { ok: true };
 };
 
 const parseLimit = (value: string | null): number => {

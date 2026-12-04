@@ -649,7 +649,7 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
     dropBtn.addEventListener('click', () => {
       resetMenu.style.display = 'none';
       if (mode === 'hard') {
-        const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard uncommitted changes and move branch pointer to this commit. Continue?') : false;
+        const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard all uncommitted changes (tracked and untracked files, except ignored files) and move branch pointer to this commit. Continue?') : false;
         if (!safe) return;
       }
       void doReset(detail.hash, mode);

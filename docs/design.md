@@ -31,7 +31,7 @@ Mutations (the panel's write side, `service/main.ts`):
 - `POST /mutation/checkout-ref` → `git checkout <ref>` (local branch, remote branch or tag).
 - `POST /mutation/revert` → `git revert <sha>` (auto-commit).
 - `POST /mutation/cherry-pick` → `git cherry-pick <sha>` (auto-commit).
-- `POST /mutation/reset` → `git reset --{soft|mixed|hard} <sha>`.
+- `POST /mutation/reset` → `git reset --{soft|mixed|hard} <sha>`; for hard mode also `git clean -fd` (ignored files kept) so untracked files are discarded too.
 
 Git commands run with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0` so they never block the user's own Git commands. (Reads are non-blocking; mutations are destructive and must be surfaced clearly.)
 
