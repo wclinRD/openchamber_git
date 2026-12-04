@@ -37,6 +37,7 @@ type Answer =
   | { commits: Commit[]; uncommitted: number }
   | Refs
   | CommitDetail
+  | { files: UncommittedFile[] }
   | { error: Failure }
   | { ok: true }
   | { ok: false; error: Failure };
@@ -47,6 +48,7 @@ type RevisionsResult = { ok: true; revisions: string[] } | { ok: false; failure:
 type MutationResult = { ok: true } | { status: number; body: Answer };
 type CheckoutRefsResult = { ok: true; refs: { name: string; kind: RefKind }[] } | { ok: false; failure: Failure };
 
+type UncommittedFile = { path: string; status: 'M' | 'A' | 'D' | 'R' | '?'; insertions: number; deletions: number };
 type DiscoveredRepo = {
   dir: string; // absolute path of the working tree to operate on with `git -C`
   label: string; // user-visible name, usually the basename of dir when below project root
@@ -288,6 +290,47 @@ const refsAtCommit = async (directory: string, sha: string): Promise<CheckoutRef
   return { ok: true, refs };
 };
 
+const parseStatus = (xy: string): 'M' | 'A' | 'D' | 'R' | '?' => {
+  if (xy === '??') return '?';
+  const index = xy[0];
+  const work = xy[1];
+  const s = index !== ' ' && index !== '?' ? index : work !== ' ' ? work : '?';
+  if (s === 'A' || s === 'D' || s === 'R' || s === 'M') return s;
+  return '?';
+};
+
+const readStatus = async (directory: string): Promise<{ status: number; body: Answer }> => {
+  const status = await git(directory, ['status', '--porcelain=v1', '--untracked-files=all']);
+  if (!status.ok) return { status: failureStatus(status.failure), body: { error: status.failure } };
+  const diff = await git(directory, ['diff', '--numstat', 'HEAD']);
+  const numstat = new Map<string, { insertions: number; deletions: number }>();
+  if (diff.ok) {
+    for (const line of diff.stdout.split('\n').filter(Boolean)) {
+      const parts = line.split('\t');
+      if (parts.length < 3) continue;
+      const [ins, del, ...rest] = parts;
+      const raw = rest.join('\t');
+      const arrow = raw.indexOf(' -> ');
+      const file = arrow >= 0 ? raw.slice(arrow + 4) : raw;
+      numstat.set(file, {
+        insertions: ins === '-' ? 0 : Number(ins) || 0,
+        deletions: del === '-' ? 0 : Number(del) || 0,
+      });
+    }
+  }
+  const files: UncommittedFile[] = [];
+  for (const line of status.stdout.split('\n').filter(Boolean)) {
+    const xy = line.slice(0, 2);
+    let file = line.slice(3);
+    const arrow = file.indexOf(' -> ');
+    if (arrow >= 0) file = file.slice(arrow + 4);
+    if (!file) continue;
+    const count = numstat.get(file) ?? { insertions: 0, deletions: 0 };
+    files.push({ path: file, status: parseStatus(xy), insertions: count.insertions, deletions: count.deletions });
+  }
+  return { status: 200, body: { files } };
+};
+
 const mutationCheckoutRef = async (directory: string, targetName: string, kind: RefKind): Promise<MutationResult> => {
   const refPath = kind === 'tag' ? targetName : (kind === 'remote' ? `refs/remotes/${targetName}` : `refs/heads/${targetName}`);
   const result = await git(directory, ['checkout', refPath]);
@@ -386,6 +429,12 @@ const server = http.createServer(async (req, res) => {
 
       if ('status' in result) { json(res, (result as { status: number; body: Answer }).status, (result as { status: number; body: Answer }).body); return; }
       json(res, 200, { ok: true }); return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/status') {
+      if (!path.isAbsolute(directory)) { json(res, 400, { error: 'bad-request' }); return; }
+      const result = await readStatus(directory);
+      json(res, result.status, result.body); return;
     }
 
     if (req.method === 'GET' && url.pathname === '/git/ref-at') {

@@ -88,6 +88,24 @@ const refsSchema = (value: unknown): { branch: string | null; upstream: string |
   return { branch: value.branch ?? null, upstream: value.upstream ?? null, github: value.github ?? null, refs: refs.map((ref) => ({ name: ref.name, kind: ref.kind })) };
 };
 
+type UncommittedFile = { path: string; status: 'M' | 'A' | 'D' | 'R' | '?'; insertions: number; deletions: number };
+
+const statusSchema = (value: unknown): { files: UncommittedFile[] } | null => {
+  if (!isRecord(value)) return null;
+  const files = value.files;
+  if (!Array.isArray(files)) return null;
+  const parsed: UncommittedFile[] = [];
+  for (const file of files) {
+    if (!isRecord(file)) return null;
+    if (typeof file.path !== 'string' || !file.path) return null;
+    if (typeof file.status !== 'string' || !['M', 'A', 'D', 'R', '?'].includes(file.status)) return null;
+    const insertions = isInteger(file.insertions) && file.insertions >= 0 ? file.insertions : 0;
+    const deletions = isInteger(file.deletions) && file.deletions >= 0 ? file.deletions : 0;
+    parsed.push({ path: file.path, status: file.status as UncommittedFile['status'], insertions, deletions });
+  }
+  return { files: parsed };
+};
+
 const detailSchema = (value: unknown): { hash: string; parents: string[]; author: string; email: string; when: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number } | null => {
   if (!isRecord(value)) return null;
   if (typeof value.hash !== 'string' || !SHA.test(value.hash)) return null;
@@ -185,6 +203,8 @@ let picked = new Set<string>();
 let refs: Refs | null = null;
 let commits: Commit[] = [];
 let uncommitted = 0;
+let uncommittedFiles: UncommittedFile[] = [];
+let dirtyExpanded = false;
 let note: string | null = 'Loading commits…';
 let openHash: string | null = null;
 let preferencesError: string | null = null;
@@ -360,9 +380,10 @@ const load = async () => {
   if (!everRendered && commits.length === 0 && !selectedGitDir) note = 'Loading commits…';
 
   try {
-    const [nextRefs, log] = await Promise.all([
+    const [nextRefs, log, statusResult] = await Promise.all([
       ask('/refs', { directory: useDirectory! }, refsSchema),
       ask('/log', { directory: useDirectory!, mode, refs: [...picked].join(','), limit: '40' }, parseLog),
+      ask('/status', { directory: useDirectory! }, statusSchema).catch(() => ({ files: [] })),
     ]);
     if (current !== generation) return;
 
@@ -372,6 +393,7 @@ const load = async () => {
     refs = nextRefs;
     commits = log.commits;
     uncommitted = mode === 'manual' ? 0 : log.uncommitted;
+    uncommittedFiles = uncommitted > 0 ? statusResult.files : [];
 
     const noContentChange = commitsEqual(oldCommits, log.commits) && prevUncommitted === uncommitted;
 
@@ -682,13 +704,33 @@ const render = () => {
     const graph = layout.rows[index++];
     const row = element('div', 'commit dirty');
     const head = element('div', 'head');
+    head.setAttribute('role', 'button');
+    head.setAttribute('tabindex', '0');
+    head.setAttribute('aria-expanded', String(dirtyExpanded));
     if (graph) head.append(drawRowGraph(graph, width, 'dirty'));
     const text = element('div', 'text');
     const line = element('div', 'line');
     line.append(element('span', 'subject', 'Uncommitted changes'));
     text.append(line, element('div', 'meta', `${uncommitted} ${uncommitted === 1 ? 'file' : 'files'} not committed yet`));
     head.append(text);
+    head.addEventListener('click', () => { dirtyExpanded = !dirtyExpanded; render(); });
+    head.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dirtyExpanded = !dirtyExpanded; render(); }
+    });
     row.append(head);
+    if (dirtyExpanded) {
+      const listEl = element('div', 'dirty-list');
+      for (const file of uncommittedFiles) {
+        const entry = element('div', 'dirty-file');
+        entry.append(
+          element('span', `dirty-status ${file.status === '?' ? 'untracked' : ''}`, file.status),
+          element('span', 'path', file.path),
+          element('span', 'stat', file.insertions || file.deletions ? `+${file.insertions} −${file.deletions}` : ''),
+        );
+        listEl.append(entry);
+      }
+      row.append(listEl);
+    }
     rows.push(row);
   }
   for (const commit of commits) {

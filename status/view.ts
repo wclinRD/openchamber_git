@@ -63,8 +63,14 @@ export const STYLE = `
   .ref.remote { background: color-mix(in srgb, var(--oc-info) 24%, transparent); border-color: color-mix(in srgb, var(--oc-info) 24%, transparent); color: var(--oc-info-text); }
   .ref.tag { background: color-mix(in srgb, var(--oc-warning) 24%, transparent); border-color: color-mix(in srgb, var(--oc-warning) 24%, transparent); color: var(--oc-warning-text); }
   .dirty .subject { font-style: italic; color: var(--oc-muted); }
-  .dirty > .head { cursor: default; }
-  .dirty > .head:hover { background: transparent; }
+  .dirty > .head { cursor: pointer; }
+  .dirty > .head:hover { background: var(--oc-hover); }
+  .dirty-list { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 8px 10px; }
+  .dirty-file { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--oc-muted); min-width: 0; }
+  .dirty-status { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 3px; font-size: 9px; font-weight: 700; font-family: var(--oc-mono); background: color-mix(in srgb, var(--oc-warning) 22%, transparent); color: var(--oc-warning-text); }
+  .dirty-status.untracked { background: color-mix(in srgb, var(--oc-muted) 22%, transparent); color: var(--oc-muted); }
+  .dirty-file .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--oc-mono); }
+  .dirty-file .stat { flex: none; font-family: var(--oc-mono); font-size: 10px; }
   .details { display: flex; gap: 6px; }
   .rail { flex: none; position: relative; }
   .rail svg { position: absolute; inset: 0; width: 100%; height: 100%; }

@@ -527,6 +527,53 @@ var refsAtCommit = async (directory, sha) => {
   }
   return { ok: true, refs };
 };
+var parseStatus = (xy) => {
+  if (xy === "??")
+    return "?";
+  const index = xy[0];
+  const work = xy[1];
+  const s = index !== " " && index !== "?" ? index : work !== " " ? work : "?";
+  if (s === "A" || s === "D" || s === "R" || s === "M")
+    return s;
+  return "?";
+};
+var readStatus = async (directory) => {
+  const status = await git(directory, ["status", "--porcelain=v1", "--untracked-files=all"]);
+  if (!status.ok)
+    return { status: failureStatus(status.failure), body: { error: status.failure } };
+  const diff = await git(directory, ["diff", "--numstat", "HEAD"]);
+  const numstat = new Map;
+  if (diff.ok) {
+    for (const line of diff.stdout.split(`
+`).filter(Boolean)) {
+      const parts = line.split("\t");
+      if (parts.length < 3)
+        continue;
+      const [ins, del, ...rest] = parts;
+      const raw = rest.join("\t");
+      const arrow = raw.indexOf(" -> ");
+      const file = arrow >= 0 ? raw.slice(arrow + 4) : raw;
+      numstat.set(file, {
+        insertions: ins === "-" ? 0 : Number(ins) || 0,
+        deletions: del === "-" ? 0 : Number(del) || 0
+      });
+    }
+  }
+  const files = [];
+  for (const line of status.stdout.split(`
+`).filter(Boolean)) {
+    const xy = line.slice(0, 2);
+    let file = line.slice(3);
+    const arrow = file.indexOf(" -> ");
+    if (arrow >= 0)
+      file = file.slice(arrow + 4);
+    if (!file)
+      continue;
+    const count = numstat.get(file) ?? { insertions: 0, deletions: 0 };
+    files.push({ path: file, status: parseStatus(xy), insertions: count.insertions, deletions: count.deletions });
+  }
+  return { status: 200, body: { files } };
+};
 var mutationCheckoutRef = async (directory, targetName, kind) => {
   const refPath = kind === "tag" ? targetName : kind === "remote" ? `refs/remotes/${targetName}` : `refs/heads/${targetName}`;
   const result = await git(directory, ["checkout", refPath]);
@@ -648,6 +695,15 @@ var server = http.createServer(async (req, res) => {
         return;
       }
       json(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/status") {
+      if (!path.isAbsolute(directory)) {
+        json(res, 400, { error: "bad-request" });
+        return;
+      }
+      const result = await readStatus(directory);
+      json(res, result.status, result.body);
       return;
     }
     if (req.method === "GET" && url.pathname === "/git/ref-at") {
