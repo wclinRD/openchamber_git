@@ -229,7 +229,13 @@ const clearPollTimer = () => {
   }
 };
 
-const commitsEqual = (a: Commit[], b: Commit[]): boolean => a.length === b.length && a.every((c, i) => c.hash === b[i]?.hash);
+const commitsEqual = (a: Commit[], b: Commit[]): boolean => a.length === b.length && a.every((c, i) => {
+  const d = b[i];
+  if (!d || c.hash !== d.hash) return false;
+  const rc = [...c.refs].sort((x, y) => x.name.localeCompare(y.name));
+  const rd = [...d.refs].sort((x, y) => x.name.localeCompare(y.name));
+  return rc.length === rd.length && rc.every((r, j) => r.name === rd[j]?.name && r.kind === rd[j]?.kind && r.head === rd[j]?.head);
+});
 
 const startPolling = () => {
   if (!directory) {
