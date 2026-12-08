@@ -150,7 +150,12 @@ type DetailState = { status: 'loading' } | { status: 'ready'; detail: Detail } |
 
 type MutationResult = { ok?: boolean; error?: string } | null;
 
-let mutationErrorState: { sha: string; message?: string } | null = null;
+type MutationNotice = { sha: string; message: string; tone: 'error' | 'success' };
+let mutationNotice: MutationNotice | null = null;
+// A hard reset is destructive, so it is armed first and confirmed by a second click.
+// The pending sha lives at module level so it survives the 2s poll re-renders,
+// exactly like the other mutation state.
+let hardResetPending: string | null = null;
 type CheckoutPending = { sha: string; refsAtCommit?: Array<{ name: string; kind: RefKind }>; targetIndex: number } | null;
 let checkoutPendingState: CheckoutPending = null;
 
@@ -181,17 +186,18 @@ const ask = async <T>(path: string, query: Record<string, string>, schema: (valu
   return parsed;
 };
 
-const doMutation = async (path: string, query: Record<string, string>, shaForError: string): Promise<void> => {
-  mutationErrorState = null;
+const doMutation = async (path: string, query: Record<string, string>, shaForError: string, successMessage: string): Promise<void> => {
+  mutationNotice = null;
   checkoutPendingState = null;
   try {
     const result = await host.serviceRequest({ method: 'POST', path, query });
     let body; try { body = JSON.parse(result.body); } catch { throw new ServiceFailure('The git service answered with something unexpected.'); }
     if (failureSchema(body)) throw new ServiceFailure((body as { error: string }).error || 'Git operation could not be completed.');
     if ((body as MutationResult)?.ok !== true) throw new ServiceFailure((body as { error?: string }).error || 'Git operation failed.');
+    mutationNotice = { sha: shaForError, message: successMessage, tone: 'success' };
   } catch (e) {
     const message = e instanceof ServiceFailure ? e.message : 'Could not execute the git operation.';
-    mutationErrorState = { sha: shaForError, message };
+    mutationNotice = { sha: shaForError, message, tone: 'error' };
   } finally {
     render();
   }
@@ -210,30 +216,30 @@ const fetchCheckoutRefs = async (sha: string, useDirectory?: string | null): Pro
     } else if (failureSchema(body)) { throw new ServiceFailure((body as any).error); }
     else if ((body as MutationResult)?.ok === true) { /* no-op */ }
   } catch (e) {
-    mutationErrorState = { sha, message: e instanceof ServiceFailure ? e.message : 'Could not get refs for checkout.' };
+    mutationNotice = { sha, message: e instanceof ServiceFailure ? e.message : 'Could not get refs for checkout.', tone: 'error' };
   }
 };
 
 const doCheckout = async (sha: string, targetName: string, kind: RefKind): Promise<void> => {
-  await doMutation('/mutation/checkout-ref', { directory: (selectedGitDir || directory!)!, sha, refName: targetName, refKind: kind }, sha);
+  await doMutation('/mutation/checkout-ref', { directory: (selectedGitDir || directory!)!, sha, refName: targetName, refKind: kind }, sha, `Checked out ${targetName}.`);
   await load().catch(() => undefined);
   render(); // 強制 re-render：mutation 後 commit 清單可能相同，early-return 會跳過畫面更新
 };
 
 const doRevert = async (sha: string): Promise<void> => {
-  await doMutation('/mutation/revert', { directory: (selectedGitDir || directory!)!, sha }, sha);
+  await doMutation('/mutation/revert', { directory: (selectedGitDir || directory!)!, sha }, sha, `Reverted ${sha.slice(0, 7)}.`);
   await load().catch(() => undefined);
   render();
 };
 
 const doCherryPick = async (sha: string): Promise<void> => {
-  await doMutation('/mutation/cherry-pick', { directory: (selectedGitDir || directory!)!, sha }, sha);
+  await doMutation('/mutation/cherry-pick', { directory: (selectedGitDir || directory!)!, sha }, sha, `Cherry-picked ${sha.slice(0, 7)}.`);
   await load().catch(() => undefined);
   render();
 };
 
 const doReset = async (sha: string, mode: 'hard' | 'mixed' | 'soft'): Promise<void> => {
-  await doMutation('/mutation/reset', { directory: (selectedGitDir || directory!)!, sha, mode }, sha);
+  await doMutation('/mutation/reset', { directory: (selectedGitDir || directory!)!, sha, mode }, sha, `Reset to ${sha.slice(0, 7)} (${mode}).`);
   await load().catch(() => undefined);
   render(); // hard reset 後 branch 指標移動，commit 清單可能相同，early-return 會讓畫面停在舊狀態
 };
@@ -574,9 +580,10 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
     }).catch(() => copy.textContent = 'Copy failed');
   });
   const actions = element('div', 'actions');
-  const status = element('div', 'error');
-  if (mutationErrorState && mutationErrorState.sha === commit.hash) {
-    status.textContent = mutationErrorState.message ?? 'Git operation failed.';
+  const status = element('div', mutationNotice && mutationNotice.tone === 'error' ? 'error' : '');
+  if (mutationNotice && mutationNotice.sha === commit.hash) {
+    status.textContent = mutationNotice.message;
+    if (mutationNotice.tone === 'success') status.style.color = 'var(--oc-success-text)';
   }
   const openDiff = document.createElement('button');
   openDiff.className = 'port';
@@ -626,55 +633,88 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   cherryPickBtn.addEventListener('click', () => { void doCherryPick(detail.hash); });
   mutationControls.append(cherryPickBtn);
 
-  const resetTitle = document.createElement('span') as HTMLSpanElement;
-  resetTitle.style.cssText = 'font-size:11px;margin-right:6px;';
-  resetTitle.textContent = 'Reset to this commit:';
-  const resetContainer = element('div', 'reset-container');
-  resetContainer.append(resetTitle);
-
-  const resetBtn = document.createElement('button');
-  resetBtn.className = 'port';
-  resetBtn.type = 'button';
-  resetBtn.textContent = 'Reset to this commit…';
-  resetBtn.title = 'Choose soft, mixed or hard reset of the current branch to this commit';
-  resetContainer.append(resetBtn);
-
-  const resetMenu = element('div', 'reset-popover');
-
-  const resetItems: Array<{ mode: 'soft' | 'mixed' | 'hard'; label: string; title?: string | null }> = [
-    { mode: 'soft', label: 'Soft — 保留暫存', title: 'Move branch pointer but keep working tree and staging area exactly as they are.' },
-    { mode: 'mixed', label: 'Mixed — 取消暫存變更', title: 'Move branch pointer but keep working tree changes, unstage them.' },
-    { mode: 'hard', label: 'Hard — 捨棄所有變更', title: 'Discard uncommitted changes and move branch pointer to this commit. This is irreversible if data was lost.' },
-  ];
-
-  for (const item of resetItems) {
-    const dropBtn = document.createElement('button');
-    dropBtn.className = 'reset-item' + (item.mode === 'hard' ? ' danger' : '');
-    dropBtn.type = 'button';
-    if (item.title) dropBtn.title = item.title;
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = item.label;
-    dropBtn.append(labelSpan);
-    const mode = item.mode;
-    dropBtn.addEventListener('click', () => {
-      resetMenu.style.display = 'none';
-      if (mode === 'hard') {
-        const safe = typeof window !== 'undefined' && window.confirm ? window.confirm('Hard reset will discard all uncommitted changes (tracked and untracked files, except ignored files) and move branch pointer to this commit. Continue?') : false;
-        if (!safe) return;
-      }
-      void doReset(detail.hash, mode);
+  // A native window.confirm is blocked in the sandboxed frame and gives no
+  // feedback, so the destructive hard reset uses an inline two-step
+  // confirmation instead: the first click arms it, the second runs it.
+  if (hardResetPending === detail.hash) {
+    const confirmBox = element('div', 'reset-popover');
+    confirmBox.style.display = 'flex';
+    const warn = element('div', '', 'Hard reset 將捨棄所有未提交變更（含未追蹤檔，ignored 檔除外）並移動 branch 指標，此操作無法復原。');
+    warn.style.cssText = 'font-size:11px;color:var(--oc-warning-text);';
+    const row = element('div', 'actions');
+    const go = document.createElement('button');
+    go.className = 'port';
+    go.type = 'button';
+    go.textContent = '確認 Hard reset';
+    go.title = 'Discard uncommitted changes and move branch pointer to this commit';
+    go.style.color = 'var(--oc-error-text)';
+    go.addEventListener('click', () => {
+      hardResetPending = null;
+      void doReset(detail.hash, 'hard');
     });
-    resetMenu.append(dropBtn);
+    const cancel = document.createElement('button');
+    cancel.className = 'port';
+    cancel.type = 'button';
+    cancel.textContent = '取消';
+    cancel.addEventListener('click', () => {
+      hardResetPending = null;
+      render();
+    });
+    row.append(go, cancel);
+    confirmBox.append(warn, row);
+    mutationControls.append(confirmBox);
+  } else {
+    const resetTitle = document.createElement('span') as HTMLSpanElement;
+    resetTitle.style.cssText = 'font-size:11px;margin-right:6px;';
+    resetTitle.textContent = 'Reset to this commit:';
+    const resetContainer = element('div', 'reset-container');
+    resetContainer.append(resetTitle);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.className = 'port';
+    resetBtn.type = 'button';
+    resetBtn.textContent = 'Reset to this commit…';
+    resetBtn.title = 'Choose soft, mixed or hard reset of the current branch to this commit';
+    resetContainer.append(resetBtn);
+
+    const resetMenu = element('div', 'reset-popover');
+
+    const resetItems: Array<{ mode: 'soft' | 'mixed' | 'hard'; label: string; title?: string | null }> = [
+      { mode: 'soft', label: 'Soft — 保留暫存', title: 'Move branch pointer but keep working tree and staging area exactly as they are.' },
+      { mode: 'mixed', label: 'Mixed — 取消暫存變更', title: 'Move branch pointer but keep working tree changes, unstage them.' },
+      { mode: 'hard', label: 'Hard — 捨棄所有變更', title: 'Discard uncommitted changes and move branch pointer to this commit. This is irreversible if data was lost.' },
+    ];
+
+    for (const item of resetItems) {
+      const dropBtn = document.createElement('button');
+      dropBtn.className = 'reset-item' + (item.mode === 'hard' ? ' danger' : '');
+      dropBtn.type = 'button';
+      if (item.title) dropBtn.title = item.title;
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = item.label;
+      dropBtn.append(labelSpan);
+      const mode = item.mode;
+      dropBtn.addEventListener('click', () => {
+        resetMenu.style.display = 'none';
+        if (mode === 'hard') {
+          hardResetPending = detail.hash;
+          render();
+          return;
+        }
+        void doReset(detail.hash, mode);
+      });
+      resetMenu.append(dropBtn);
+    }
+
+    resetContainer.append(resetMenu);
+    mutationControls.append(resetContainer);
+
+    let resetOpen = false;
+    resetBtn.addEventListener('click', () => {
+      resetOpen = !resetOpen;
+      resetMenu.style.display = resetOpen ? 'flex' : 'none';
+    });
   }
-
-  resetContainer.append(resetMenu);
-  mutationControls.append(resetContainer);
-
-  let resetOpen = false;
-  resetBtn.addEventListener('click', () => {
-    resetOpen = !resetOpen;
-    resetMenu.style.display = resetOpen ? 'flex' : 'none';
-  });
 
   // If we have pending checkout refs, display selected targets after mutation controls.
   if (checkoutPendingState && checkoutPendingState.sha === commit.hash && checkoutPendingState.refsAtCommit) {

@@ -49,7 +49,7 @@ Panel bootstrap (module level of `panel/main.ts`):
   - **Checkout branch/tag** — `/git/ref-at` lists refs pointing at the commit; each is a button (`checkout-ref` mutation).
   - **Revert** — `/mutation/revert` (auto-commit).
   - **Cherry-pick** — `/mutation/cherry-pick` (auto-commit).
-  - **Reset** — `/mutation/reset` with soft/mixed/hard popover; hard reset asks `window.confirm` first.
+  - **Reset** — `/mutation/reset` with soft/mixed/hard popover; the hard option is gated by an inline two-step confirmation (first click arms it, second runs it), never a native dialog.
 - Detail card updates **in place** on load completion (`updateOpenedDetailsCard`, `panel/main.ts:376`) instead of re-rendering the whole list.
 
 ## Critical defects (2026-11-30 review)
@@ -62,14 +62,14 @@ Panel bootstrap (module level of `panel/main.ts`):
 
 `tsconfig.json` `include` now covers `panel/**/*` (alongside `status/**/*` and `service/**/*`). The 9 strict errors were fixed: the dead `startStatus()` call (D1), `commitsEqual` uses `b[i]?.hash`, and the checkout-ref loop guards a missing `item` with `if (!item) continue`. `bun run typecheck` is clean.
 
-### D3 — Mutation errors are silently swallowed — PARTIALLY FIXED
+### D3 — Mutation errors are silently swallowed — FIXED
 
-`let mutationErrorState: { sha: string; message?: string } | null = null;` is now read by the card's `status` div (`renderDetail` shows `mutationErrorState.message` for the commit whose button was clicked). `doRevert`/`doCherryPick`/`doReset` now call `load()` afterwards, same as `doCheckout`, so the list reflects the mutation immediately.
+`let mutationNotice: { sha: string; message: string; tone: 'error' | 'success' } | null` is read by the card's `status` div (`renderDetail` shows the message for the commit whose button was clicked, colored by tone). `doMutation` now takes a `successMessage` and records a success notice on `ok`, so both outcomes are surfaced; `doRevert`/`doCherryPick`/`doReset`/`doCheckout` call `load()` afterwards, same as before, so the list reflects the mutation immediately.
 
 Still open:
 
-- The service (`service/main.ts:105-118`) returns only generic failure codes (`git-failed`, etc.) — never stderr — so even a wired-up error would display `git-failed` instead of a readable message.
-- There is no success feedback at all (no `host.toast` call anywhere).
+- The service (`service/main.ts:105-118`) returns only generic failure codes (`git-failed`, etc.) — never stderr — so a wired-up error still displays `git-failed` instead of a readable message.
+- Feedback is an inline line in the card rather than a `host.toast`; there is no global notification.
 
 ### D4 — Dead code on the panel surface
 
