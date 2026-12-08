@@ -10,7 +10,7 @@ A full-window Git Graph view, independent of the Work Status section:
 - `panel/index.html` loads `panel/main.js` (a committed build artifact of `panel/main.ts`, built by `bun run scripts/build.ts`).
 - The service (`service/main.js`) runs on `127.0.0.1` behind a Bearer token and exposes the git endpoints used by both the panel and the status section.
 
-The panel shares the graph algorithm and drawing primitives with the status section (`status/graph.ts`, `status/view.ts`) — `layoutGraph`, `drawRail`, `drawRowGraph`, `graphWidth`, `refBadge`, `element`, `STYLE`. Only the chrome (tabs, refresh, header, detail card actions) is panel-specific.
+The panel shares the graph algorithm, drawing primitives and date formatting with the status section (`status/graph.ts`, `status/view.ts`, `status/time.ts`) — `layoutGraph`, `drawRail`, `drawRowGraph`, `graphWidth`, `refBadge`, `element`, `STYLE`, `relativeTime`, `absoluteDate`. Only the chrome (tabs, refresh, header, detail card actions) is panel-specific.
 
 ## Architecture
 
@@ -35,7 +35,7 @@ Panel bootstrap (module level of `panel/main.ts`):
 - `host.onServiceEvent(...)` → reloads on the `git-changed` push from the service (same mechanism as the status section).
 - Module-level `render()` paints the initial "Loading commits…" note.
 
-`load()` (`panel/main.ts:387`) does the real work: `/refs` + `/log` (limit 40), then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`. This is the same pattern as the status section's anti-flicker fix (commits `5d3837a`/`e191cc8`, ported to status in `ab1e13e`).
+`load()` (`panel/main.ts:387`) does the real work: `/refs` + `/log` (limit 40), then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. On a no-change tick the relative time labels are still recomputed in place (`updateTimeLabels()`), so `"0 seconds ago"` keeps advancing with the wall clock without rebuilding the DOM. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`. This is the same pattern as the status section's anti-flicker fix (commits `5d3837a`/`e191cc8`, ported to status in `ab1e13e`).
 
 2-second polling (`POLL_INTERVAL_MS = 2_000`) keeps the view live as a floor; `noContentChange` early-return avoids re-rendering when nothing changed. On top of it, the service pushes a `git-changed` event to the frames after an agent turn ends (`contributes.sessionEvents` → `POST /session-events` → `emit('git-changed', { directory })`), and the frame reloads immediately on receipt (`host.onServiceEvent`). The push is best-effort — a human `git commit` in a terminal, or an emit failure, is still caught by the next poll tick. The event is ignored for a different project's directory.
 
@@ -126,6 +126,6 @@ Still open:
 - `panel/main.ts` — panel implementation (~850 lines).
 - `panel/index.html` — entry HTML.
 - `panel/main.js` — committed build artifact (rebuild with `bun run scripts/build.ts`).
-- `status/graph.ts`, `status/view.ts` — shared layout/drawing primitives.
+- `status/graph.ts`, `status/view.ts`, `status/time.ts` — shared layout/drawing/date-formatting primitives.
 - `service/main.ts` — git service (reads + mutations).
 - `docs/design.md` — Work Status section design (this file covers the rail panel).

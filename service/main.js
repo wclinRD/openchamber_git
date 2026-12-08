@@ -297,8 +297,8 @@ var REFS_MAX = 200;
 var FIELD = "\x1F";
 var RECORD = "\x1E";
 var SHA = /^[0-9a-f]{7,64}$/i;
-var LOG_FORMAT = ["%H", "%P", "%an", "%ar", "%aI", "%D", "%s"].join("%x1f") + "%x1e";
-var SHOW_FORMAT = ["%H", "%P", "%an", "%ae", "%ar", "%aI", "%s", "%b"].join("%x1f");
+var LOG_FORMAT = ["%H", "%P", "%an", "%aI", "%D", "%s"].join("%x1f") + "%x1e";
+var SHOW_FORMAT = ["%H", "%P", "%an", "%ae", "%aI", "%s", "%b"].join("%x1f");
 var MAX_DISCOVERED = 30;
 var watchers = new Map;
 var watchTimers = new Map;
@@ -432,8 +432,8 @@ var parseDecorations = (value) => {
   return refs;
 };
 var parseLog = (stdout) => stdout.split(RECORD).map((record) => record.replace(/^\n/, "")).filter(Boolean).map((record) => {
-  const [hash = "", parents = "", author = "", when = "", date = "", decorations = "", subject = ""] = record.split(FIELD);
-  return { hash, parents: parents.split(" ").filter(Boolean), author, when, date, refs: parseDecorations(decorations), subject };
+  const [hash = "", parents = "", author = "", date = "", decorations = "", subject = ""] = record.split(FIELD);
+  return { hash, parents: parents.split(" ").filter(Boolean), author, date, refs: parseDecorations(decorations), subject };
 });
 var githubWebUrl = (remote) => {
   const match = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remote.trim());
@@ -492,13 +492,13 @@ var readCommit = async (directory, sha) => {
   const shown = await git(directory, ["show", "--no-patch", `--format=${SHOW_FORMAT}`, sha, "--"]);
   if (!shown.ok)
     return { status: failureStatus(shown.failure), body: { error: shown.failure } };
-  const [hash = "", parents = "", author = "", email = "", when = "", date = "", subject = "", body = ""] = shown.stdout.split(FIELD);
+  const [hash = "", parents = "", author = "", email = "", date = "", subject = "", body = ""] = shown.stdout.split(FIELD);
   const parentList = parents.split(" ").filter(Boolean);
   const firstParent = parentList[0];
   const stat = firstParent ? await git(directory, ["diff", "--shortstat", firstParent, hash, "--"]) : await git(directory, ["show", "--shortstat", "--format=", hash, "--"]);
   return {
     status: 200,
-    body: { hash, parents: parentList, author, email, when, date, subject, body: body.trim(), ...shortstat(stat.ok ? stat.stdout : "") }
+    body: { hash, parents: parentList, author, email, date, subject, body: body.trim(), ...shortstat(stat.ok ? stat.stdout : "") }
   };
 };
 var refsAtCommit = async (directory, sha) => {

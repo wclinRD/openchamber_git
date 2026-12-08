@@ -10,7 +10,7 @@ The original surface of the extension — a compact commit graph that appears ne
 - `status/index.html` loads `status/main.js` (a committed build artifact of `status/main.ts`, built by `bun run scripts/build.ts`).
 - The service (`service/main.js`) runs on `127.0.0.1` behind a Bearer token and serves the same git endpoints as the panel.
 
-It shares the graph algorithm and drawing primitives with the panel (`status/graph.ts`, `status/view.ts`) — `layoutGraph`, `drawRail`, `drawRowGraph`, `graphWidth`, `refBadge`, `element`, `STYLE`. Only the chrome (tabs, refresh, host controls, repo selector, detail card) is status-specific.
+It shares the graph algorithm, drawing primitives and date formatting with the panel (`status/graph.ts`, `status/view.ts`, `status/time.ts`) — `layoutGraph`, `drawRail`, `drawRowGraph`, `graphWidth`, `refBadge`, `element`, `STYLE`, `relativeTime`, `absoluteDate`. Only the chrome (tabs, refresh, host controls, repo selector, detail card) is status-specific.
 
 ## Architecture
 
@@ -23,13 +23,14 @@ Bootstrap (the whole app is wrapped in `const startStatus = (): void => { … }`
 - Module-level `host.onServiceEvent` (`status/main.ts:805`) → reloads on the `git-changed` push from the service (see below).
 - Module-level `render()` paints the initial view.
 
-`load()` (`status/main.ts:351`) does the real work: `/refs` + `/log` (limit 40) via `Promise.all`, then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`.
+`load()` (`status/main.ts:351`) does the real work: `/refs` + `/log` (limit 40) via `Promise.all`, then — only when the commit list or uncommitted count actually changed — renders and prunes stale `details`. On a no-change tick the relative time labels are still recomputed in place (`updateTimeLabels()`), so `"0 seconds ago"` keeps advancing with the wall clock without rebuilding the DOM. An open card whose commit is still in the list is left alone; its details are re-fetched only if they are not already `ready`.
 
 Anti-flicker contract (ported from the panel in `ab1e13e`, built on `5d3837a`/`e191cc8`):
 
 - `commitsEqual` early-return (`status/main.ts:212`) — skip re-render when the list and uncommitted count are unchanged, but only when `everRendered` is true (the empty-repo first-load edge case, `status/main.ts:200`).
 - `everRendered` is reset in every error/discovery/directory-change path that re-seeds state.
 - `details` is pruned instead of cleared, and `updateOpenedDetailsCard()` (`status/main.ts:340`) refreshes the open card in place.
+- Relative time labels are derived from the ISO `date` on the client (`status/time.ts`) and recomputed in place on every poll tick (`updateTimeLabels()`); the service never sends a pre-formatted relative string, because a snapshot can never tick.
 
 2-second polling (`POLL_INTERVAL_MS = 2_000`) keeps the view live as a floor; `stopStatus()` clears the timer and disposes popover anchors. On top of it, the service pushes a `git-changed` event to the frames after an agent turn ends (`contributes.sessionEvents` → `POST /session-events` → `emit('git-changed', { directory })`), and the frame reloads immediately on receipt (`host.onServiceEvent`). The push is best-effort — a human `git commit` in a terminal, or an emit failure, is still caught by the next poll tick. The event is ignored for a different project's directory.
 
@@ -128,6 +129,7 @@ The status section is strictly read-only — there is no way to checkout/revert/
 - `status/main.js` — committed build artifact (rebuild with `bun run scripts/build.ts`).
 - `status/graph.ts` — lane layout (pure).
 - `status/view.ts` — SVG drawing + shared STYLE.
+- `status/time.ts` — relative/absolute date formatting (pure).
 - `status/commit-popover.ts` — popover surface.
 - `docs/design.md` — full extension design (this file covers the status section).
 - `docs/panel.md` — rail panel design (the sibling surface).

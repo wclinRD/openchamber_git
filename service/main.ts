@@ -20,16 +20,18 @@ const REFS_MAX = 200;
 const FIELD = '\x1f';
 const RECORD = '\x1e';
 const SHA = /^[0-9a-f]{7,64}$/i;
-// hash, parents, author, relative date, ISO date, decorations (full ref names), subject
-const LOG_FORMAT = ['%H', '%P', '%an', '%ar', '%aI', '%D', '%s'].join('%x1f') + '%x1e';
-const SHOW_FORMAT = ['%H', '%P', '%an', '%ae', '%ar', '%aI', '%s', '%b'].join('%x1f');
+// hash, parents, author, ISO date, decorations (full ref names), subject.
+// No relative date here: a pre-formatted "%ar" string is a snapshot that can
+// never tick, so both frames derive the label from the ISO timestamp instead.
+const LOG_FORMAT = ['%H', '%P', '%an', '%aI', '%D', '%s'].join('%x1f') + '%x1e';
+const SHOW_FORMAT = ['%H', '%P', '%an', '%ae', '%aI', '%s', '%b'].join('%x1f');
 
 type RefKind = 'local' | 'remote' | 'tag';
 type Ref = { name: string; kind: RefKind; head: boolean };
-type Commit = { hash: string; parents: string[]; author: string; when: string; date: string; refs: Ref[]; subject: string };
+type Commit = { hash: string; parents: string[]; author: string; date: string; refs: Ref[]; subject: string };
 type Refs = { branch: string | null; upstream: string | null; github: string | null; refs: { name: string; kind: RefKind }[] };
 type CommitDetail = {
-  hash: string; parents: string[]; author: string; email: string; when: string; date: string;
+  hash: string; parents: string[]; author: string; email: string; date: string;
   subject: string; body: string; files: number; insertions: number; deletions: number;
 };
 type Failure = 'unauthorized' | 'not-found' | 'bad-request' | 'no-git' | 'not-a-repo' | 'unknown-commit' | 'git-failed';
@@ -187,8 +189,8 @@ const parseDecorations = (value: string): Ref[] => {
 };
 
 const parseLog = (stdout: string): Commit[] => stdout.split(RECORD).map((record) => record.replace(/^\n/, '')).filter(Boolean).map((record) => {
-  const [hash = '', parents = '', author = '', when = '', date = '', decorations = '', subject = ''] = record.split(FIELD);
-  return { hash, parents: parents.split(' ').filter(Boolean), author, when, date, refs: parseDecorations(decorations), subject };
+  const [hash = '', parents = '', author = '', date = '', decorations = '', subject = ''] = record.split(FIELD);
+  return { hash, parents: parents.split(' ').filter(Boolean), author, date, refs: parseDecorations(decorations), subject };
 });
 
 const githubWebUrl = (remote: string): string | null => {
@@ -253,7 +255,7 @@ const shortstat = (value: string): Stat => ({
 const readCommit = async (directory: string, sha: string): Promise<{ status: number; body: Answer }> => {
   const shown = await git(directory, ['show', '--no-patch', `--format=${SHOW_FORMAT}`, sha, '--']);
   if (!shown.ok) return { status: failureStatus(shown.failure), body: { error: shown.failure } };
-  const [hash = '', parents = '', author = '', email = '', when = '', date = '', subject = '', body = ''] = shown.stdout.split(FIELD);
+  const [hash = '', parents = '', author = '', email = '', date = '', subject = '', body = ''] = shown.stdout.split(FIELD);
   const parentList = parents.split(' ').filter(Boolean);
   // Merges are measured against their first parent, the way a PR reads them.
   const firstParent = parentList[0];
@@ -262,7 +264,7 @@ const readCommit = async (directory: string, sha: string): Promise<{ status: num
     : await git(directory, ['show', '--shortstat', '--format=', hash, '--']);
   return {
     status: 200,
-    body: { hash, parents: parentList, author, email, when, date, subject, body: body.trim(), ...shortstat(stat.ok ? stat.stdout : '') },
+    body: { hash, parents: parentList, author, email, date, subject, body: body.trim(), ...shortstat(stat.ok ? stat.stdout : '') },
   };
 };
 

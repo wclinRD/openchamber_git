@@ -37,13 +37,14 @@ Git commands run with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0` so they
 
 ### Frontend
 
-Both surfaces share the graph algorithm and drawing primitives and are hand-maintained copies of each other's logic — keep them in sync:
+Both surfaces share the graph algorithm, drawing primitives and date formatting and are hand-maintained copies of each other's logic — keep them in sync:
 
 - `panel/main.ts` — the rail panel; see [`docs/panel.md`](panel.md) for the full design.
 - `status/main.ts` — the Work Status section (see [`docs/status.md`](status.md) for the full design):
   - Parsing snapshots from the service with shape guards.
   - Lane-based commit graph layout (`status/graph.ts`).
   - SVG drawing of commit rows, connectors, and rails (`status/view.ts`).
+  - Relative/absolute date formatting derived from the ISO timestamps the service returns (`status/time.ts`); the service never sends a pre-formatted relative string, because a snapshot `"5 minutes ago"` can never tick.
   - Mode selection (auto/current branch, all, manual), host-rendered header controls and the nested-repo selector.
   - Per-commit detail expansion with diff view integration (`host.openCommit`).
   - Commit preview popover via the host popover surface.
@@ -52,7 +53,7 @@ Refresh is event-driven on top of polling: the service pushes `git-changed` to t
 
 ### State Model
 
-Commit records carry `hash`, `parents`, `author`, `when`, `date`, `subject`, `refs`. The layout algorithm maintains active lanes and merges parents as additional lanes.
+Commit records carry `hash`, `parents`, `author`, `date`, `subject`, `refs`. The relative label shown in each row (`"5 minutes ago"`) is derived on the client from `date` and recomputed in place on every poll tick, so it always tracks the wall clock. The layout algorithm maintains active lanes and merges parents as additional lanes.
 
 ## Layout Algorithm
 

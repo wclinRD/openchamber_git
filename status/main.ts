@@ -6,6 +6,7 @@ import type { GuestStatusControl } from '@openchamber/sdk';
 
 import { layoutGraph } from './graph.ts';
 import { STYLE, drawRail, drawRowGraph, element, graphWidth, refBadge, type RefKind } from './view.ts';
+import { absoluteDate, relativeTime } from './time.ts';
 import { startCommitPopover } from './commit-popover.ts';
 
 const host = connectHost();
@@ -43,11 +44,11 @@ const isInteger = (value: unknown): value is number => typeof value === 'number'
 const SHA = /^[a-f0-9]{7,64}$/i;
 const refKindSchema = (value: string): value is 'local' | 'remote' | 'tag' => value === 'local' || value === 'remote' || value === 'tag';
 
-const parseLog = (value: unknown): { commits: { hash: string; parents: string[]; author: string; when: string; date: string; subject: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[] }[]; uncommitted: number } | null => {
+const parseLog = (value: unknown): { commits: { hash: string; parents: string[]; author: string; date: string; subject: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[] }[]; uncommitted: number } | null => {
   if (!isRecord(value)) return null;
   const commits = value.commits;
   if (!Array.isArray(commits)) return null;
-  const parsedCommits: { hash: string; parents: string[]; author: string; when: string; date: string; subject: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[] }[] = [];
+  const parsedCommits: { hash: string; parents: string[]; author: string; date: string; subject: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[] }[] = [];
   for (const c of commits) {
     if (!isRecord(c)) continue;
     if (typeof c.hash !== 'string' || !SHA.test(c.hash)) continue;
@@ -59,7 +60,7 @@ const parseLog = (value: unknown): { commits: { hash: string; parents: string[];
       break;
     }
     if (!validParents) continue;
-    if (typeof c.author !== 'string' || typeof c.when !== 'string' || typeof c.date !== 'string' || typeof c.subject !== 'string') continue;
+    if (typeof c.author !== 'string' || typeof c.date !== 'string' || typeof c.subject !== 'string') continue;
     if (!Array.isArray(c.refs)) continue;
     let validRefs = true;
     for (const ref of c.refs) {
@@ -67,7 +68,7 @@ const parseLog = (value: unknown): { commits: { hash: string; parents: string[];
       if (typeof ref.name !== 'string' || typeof ref.kind !== 'string' || refKindSchema(ref.kind) === false || typeof ref.head !== 'boolean') { validRefs = false; break; }
     }
     if (!validRefs) continue;
-    parsedCommits.push({ hash: c.hash, parents: c.parents, author: c.author, when: c.when, date: c.date, subject: c.subject, refs: c.refs.map((ref) => ({ name: ref.name, kind: ref.kind, head: ref.head })) });
+    parsedCommits.push({ hash: c.hash, parents: c.parents, author: c.author, date: c.date, subject: c.subject, refs: c.refs.map((ref) => ({ name: ref.name, kind: ref.kind, head: ref.head })) });
   }
   const uncommitted = isInteger(value.uncommitted) && value.uncommitted >= 0 ? value.uncommitted : NaN;
   if (Number.isNaN(uncommitted)) return null;
@@ -106,7 +107,7 @@ const statusSchema = (value: unknown): { files: UncommittedFile[] } | null => {
   return { files: parsed };
 };
 
-const detailSchema = (value: unknown): { hash: string; parents: string[]; author: string; email: string; when: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number } | null => {
+const detailSchema = (value: unknown): { hash: string; parents: string[]; author: string; email: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number } | null => {
   if (!isRecord(value)) return null;
   if (typeof value.hash !== 'string' || !SHA.test(value.hash)) return null;
   if (!Array.isArray(value.parents)) return null;
@@ -116,14 +117,13 @@ const detailSchema = (value: unknown): { hash: string; parents: string[]; author
   }
   if (typeof value.author !== 'string') return null;
   if (typeof value.email !== 'string') return null;
-  if (typeof value.when !== 'string') return null;
   if (typeof value.date !== 'string') return null;
   if (typeof value.subject !== 'string') return null;
   if (typeof value.body !== 'string') return null;
   if (typeof value.files !== 'number' || !Number.isInteger(value.files) || value.files < 0) return null;
   if (typeof value.insertions !== 'number' || !Number.isInteger(value.insertions) || value.insertions < 0) return null;
   if (typeof value.deletions !== 'number' || !Number.isInteger(value.deletions) || value.deletions < 0) return null;
-  return { hash: value.hash, parents: value.parents, author: value.author, email: value.email, when: value.when, date: value.date, subject: value.subject, body: value.body, files: value.files, insertions: value.insertions, deletions: value.deletions };
+  return { hash: value.hash, parents: value.parents, author: value.author, email: value.email, date: value.date, subject: value.subject, body: value.body, files: value.files, insertions: value.insertions, deletions: value.deletions };
 };
 
 const failureSchema = (value: unknown): value is { error: string } => isRecord(value) && isString(value.error);
@@ -158,9 +158,9 @@ const askRaw = async <T>(path: string, query: Record<string, string>, schema?: (
   return { value: (parsed === null || parsed === false) ? (null as any) : (parsed as T) };
 };
 
-type Commit = { hash: string; parents: string[]; author: string; when: string; date: string; subject: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[] };
+type Commit = { hash: string; parents: string[]; author: string; date: string; subject: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[] };
 type Refs = { branch: string | null; upstream: string | null; github: string | null; refs: { name: string; kind: 'local' | 'remote' | 'tag' }[] };
-type Detail = { hash: string; parents: string[]; author: string; email: string; when: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number };
+type Detail = { hash: string; parents: string[]; author: string; email: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number };
 type Mode = 'auto' | 'all' | 'manual';
 type DetailState = { status: 'loading' } | { status: 'ready'; detail: Detail } | { status: 'error'; message: string };
 
@@ -405,6 +405,8 @@ const load = async () => {
 
     if (noContentChange && everRendered) {
       // 內容沒有變化，保留現有狀態並跳過 re-render，避免不必要的閃爍。
+      // 但相對時間標籤會隨牆鐘前進，就地更新文字即可，不需要重建 DOM。
+      updateTimeLabels();
       return; // 現有的 poll timer 繼續從上次成功的載入運作
     }
 
@@ -551,9 +553,22 @@ const renderPicker = () => {
 
 // ----- Rows -----
 
-const absoluteDate = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+// Relative labels advance with the wall clock, so each rendered row carries
+// its ISO timestamp in a data attribute and this pass recomputes the text on
+// every poll tick. Only changed text nodes are written, which keeps the
+// anti-flicker contract: no re-render, just in-place updates.
+const updateTimeLabels = () => {
+  for (const meta of list.querySelectorAll<HTMLElement>('.meta[data-ts]')) {
+    const author = meta.dataset.author ?? '';
+    const next = `${author} · ${relativeTime(meta.dataset.ts ?? '')}`;
+    if (meta.textContent !== next) meta.textContent = next;
+  }
+  const when = list.querySelector<HTMLElement>('.commit.open .card .row[data-ts]');
+  if (when) {
+    const iso = when.dataset.ts ?? '';
+    const next = `${relativeTime(iso)} · ${absoluteDate(iso, locale)}`;
+    if (when.textContent !== next) when.textContent = next;
+  }
 };
 
 const renderDetail = (card: HTMLElement, commit: Commit) => {
@@ -564,7 +579,8 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   card.append(element('div', 'full', detail.subject));
   if (detail.body) card.append(element('div', 'body', detail.body));
   const who = element('div', 'row', `${detail.author} <${detail.email}>`);
-  const when = element('div', 'row', `${detail.when} · ${absoluteDate(detail.date)}`);
+  const when = element('div', 'row', `${relativeTime(detail.date)} · ${absoluteDate(detail.date, locale)}`);
+  when.dataset.ts = detail.date;
   const stats = element('div', 'row');
   stats.append(
     element('span', '', `${detail.files} ${detail.files === 1 ? 'file' : 'files'} changed`),
@@ -752,7 +768,10 @@ const render = () => {
     const line = element('div', 'line');
     for (const [i, ref] of commit.refs.entries()) line.append(refBadge(ref.name, ref.kind, ref.head, i));
     line.append(element('span', 'subject', commit.subject));
-    text.append(line, element('div', 'meta', `${commit.author} · ${commit.when}`));
+    const meta = element('div', 'meta', `${commit.author} · ${relativeTime(commit.date)}`);
+    meta.dataset.ts = commit.date;
+    meta.dataset.author = commit.author;
+    text.append(line, meta);
     head.append(text);
     // One row open at a time; opening fetches its details once.
     head.addEventListener('click', () => {

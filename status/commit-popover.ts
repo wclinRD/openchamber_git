@@ -1,6 +1,7 @@
 import { HostRequestError, type HostClient, type HostReadyContext } from '@openchamber/sdk';
 
 import { element, refBadge } from './view.ts';
+import { absoluteDate, relativeTime } from './time.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const refKindSchema = (value: string): value is 'local' | 'remote' | 'tag' => value === 'local' || value === 'remote' || value === 'tag';
@@ -28,7 +29,6 @@ const detailSchema = (value: unknown): value is {
   parents: string[];
   author: string;
   email: string;
-  when: string;
   date: string;
   subject: string;
   body: string;
@@ -42,7 +42,6 @@ const detailSchema = (value: unknown): value is {
   for (const p of value.parents) if (typeof p !== 'string' || !/^[a-f0-9]{7,64}$/i.test(p)) return false;
   if (typeof value.author !== 'string') return false;
   if (typeof value.email !== 'string') return false;
-  if (typeof value.when !== 'string') return false;
   if (typeof value.date !== 'string') return false;
   if (typeof value.subject !== 'string') return false;
   if (typeof value.body !== 'string') return false;
@@ -55,12 +54,7 @@ const detailSchema = (value: unknown): value is {
 const failureSchema = (value: unknown): value is { error: string } => isRecord(value) && typeof value.error === 'string';
 
 type CommitPopoverData = { sha: string; refs: { name: string; kind: 'local' | 'remote' | 'tag'; head: boolean }[]; github: string | null };
-type Detail = { hash: string; parents: string[]; author: string; email: string; when: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number };
-
-const absoluteDate = (iso: string, locale: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-};
+type Detail = { hash: string; parents: string[]; author: string; email: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number };
 
 const initials = (name: string): string => {
   const parts = name.trim().split(/\s+/).filter(Boolean).slice(0, 2);
@@ -93,7 +87,7 @@ const renderDetail = (root: HTMLElement, host: HostClient, data: CommitPopoverDa
   card.dataset.commitPopover = detail.hash;
   const author = element('div', 'popover-author');
   author.append(element('span', 'popover-initials', initials(detail.author)), element('span', 'popover-author-name', detail.author));
-  const metadata = element('span', 'popover-meta', `${detail.when} · ${absoluteDate(detail.date, locale)}`);
+  const metadata = element('span', 'popover-meta', `${relativeTime(detail.date)} · ${absoluteDate(detail.date, locale)}`);
   author.append(metadata);
   card.append(author, element('div', 'popover-subject', detail.subject));
   if (detail.body) card.append(element('div', 'popover-body', detail.body));
