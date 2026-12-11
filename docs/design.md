@@ -21,8 +21,11 @@ The Node.js service runs on `127.0.0.1` with a Bearer token. Read endpoints:
 - `GET /refs?directory=<path>` → returns branch, upstream, GitHub remote, and all refs.
 - `GET /log?directory=<path>&mode=<auto|all|manual>&refs=<manual-list>&limit=<n>` → returns recent commits and uncommitted count.
 - `GET /commit?directory=<path>&sha=<hash>` → returns a single commit's detail (author, email, date, subject, body, files, insertions, deletions).
+- `GET /commit/files?directory=<path>&sha=<hash>` → returns the list of files changed by that commit (`{ files: [{ path, status, additions, deletions }] }`); merges are measured against their first parent, root commits against the empty tree.
+- `GET /commit/diff-file?directory=<path>&sha=<hash>&file=<path>` → returns the unified diff of one file in that commit (`{ diff: string }`); empty string when the file is not part of the commit.
 - `GET /discover?directory=<path>` → returns nested repositories found under the project (for the panel/status repo selector).
 - `GET /git/ref-at?directory=<path>&sha=<hash>` → returns refs pointing at a commit (for checkout).
+- `GET /status?directory=<path>` → returns the uncommitted working-tree file list (`{ files: [{ path, status, insertions, deletions }] }`).
 
 Session-event delivery (`POST /session-events`, `service/main.ts`): the manifest declares `contributes.sessionEvents` (`events: ["turn-finished"]`), so OpenChamber posts one request per agent turn that ends idle. The service parses the body with `readSessionEventRequest` from `@openchamber/sdk`, then — for a `turn-finished` — emits a `git-changed` event to the frames (`createServiceHost({ env: process.env }).emit`) so the panel/status reload immediately instead of waiting for the 2-second poll. A parse failure answers HTTP 400; an emit failure is logged and answered `{ ok: true }` anyway (the push is best-effort and the poll is the floor). The service needs no panel or background entry for this; `engines.openchamber: ">=2.8.0"` guarantees a host that understands the key.
 
