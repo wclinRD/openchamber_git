@@ -94,8 +94,8 @@ The status section is strictly read-only — there is no way to checkout/revert/
 | ahead/behind count | No endpoint value; nothing rendered |
 | Search/filter of commits | No filter input; `limit: '40'` hardcoded (service max 100) |
 | Load more beyond 40 commits | No pagination |
-| Per-commit file list | Card shows only aggregate stats (files/+/-); no file names |
-| Uncommitted file list | Dirty row shows a count only |
+| Per-commit file list | ~~Card shows only aggregate stats (files/+/-); no file names~~ — resolved: in-card file-list overlay backed by `/commit/files` + `/commit/diff-file` |
+| Uncommitted file list | ~~Dirty row shows a count only~~ — resolved earlier: dirty row expands to the working-tree file list via `/status` |
 
 ### Write side (intentionally absent)
 

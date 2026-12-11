@@ -126,6 +126,28 @@ const detailSchema = (value: unknown): { hash: string; parents: string[]; author
   return { hash: value.hash, parents: value.parents, author: value.author, email: value.email, date: value.date, subject: value.subject, body: value.body, files: value.files, insertions: value.insertions, deletions: value.deletions };
 };
 
+const commitFilesSchema = (value: unknown): { commitFiles: FileChangeStat[] } | null => {
+  if (!isRecord(value)) return null;
+  const files = value.commitFiles;
+  if (!Array.isArray(files)) return null;
+  const parsed: FileChangeStat[] = [];
+  for (const file of files) {
+    if (!isRecord(file)) return null;
+    if (typeof file.path !== 'string' || !file.path) return null;
+    if (typeof file.status !== 'string' || !['A', 'M', 'R', 'C', 'D'].includes(file.status)) return null;
+    const additions = file.additions === null || isInteger(file.additions) ? file.additions : null;
+    const deletions = file.deletions === null || isInteger(file.deletions) ? file.deletions : null;
+    parsed.push({ path: file.path, status: file.status as FileChangeStat['status'], additions, deletions });
+  }
+  return { commitFiles: parsed };
+};
+
+const fileDiffSchema = (value: unknown): { diff: string } | null => {
+  if (!isRecord(value)) return null;
+  if (typeof value.diff !== 'string') return null;
+  return { diff: value.diff };
+};
+
 const failureSchema = (value: unknown): value is { error: string } => isRecord(value) && isString(value.error);
 const modeSchema = (value: string): value is 'auto' | 'all' | 'manual' => value === 'auto' || value === 'all' || value === 'manual';
 type DiscoveredRepo = { dir: string; label: string };
@@ -163,6 +185,7 @@ type Refs = { branch: string | null; upstream: string | null; github: string | n
 type Detail = { hash: string; parents: string[]; author: string; email: string; date: string; subject: string; body: string; files: number; insertions: number; deletions: number };
 type Mode = 'auto' | 'all' | 'manual';
 type DetailState = { status: 'loading' } | { status: 'ready'; detail: Detail } | { status: 'error'; message: string };
+type FileChangeStat = { path: string; status: 'A' | 'M' | 'R' | 'C' | 'D'; additions: number | null; deletions: number | null };
 
 class ServiceFailure extends Error {}
 
@@ -218,6 +241,201 @@ const details = new Map<string, DetailState>();
 const popoverAnchors = new Set<{ dispose: () => void }>();
 let generation = 0;
 let everRendered = false; // true once the list has rendered at least once
+
+// File list / diff overlay state. The overlay lives inside the open detail card;
+// these module-level fields survive poll re-renders so the overlay stays open
+// while the commit is still in the list (a commit leaving the list clears it).
+let commitFilesData: FileChangeStat[] | null = null;
+let activeFileListHash: string | null = null;
+let activeFileDiffPath: string | null = null;
+let activeFileDiffData: string | null = null;
+
+// ----- File list / diff overlay -----
+
+const fetchCommitFiles = async (sha: string): Promise<FileChangeStat[] | null> => {
+  const dir = selectedGitDir || directory;
+  if (!dir) return null;
+  try {
+    const result = await ask('/commit/files', { directory: dir, sha }, commitFilesSchema);
+    return result.commitFiles;
+  } catch { return null; }
+};
+
+const fetchFileDiff = async (sha: string, path: string): Promise<string | null> => {
+  const dir = selectedGitDir || directory;
+  if (!dir || !path) return null;
+  try {
+    const result = await ask('/commit/diff-file', { directory: dir, sha, file: path }, fileDiffSchema);
+    return result.diff;
+  } catch { return null; }
+};
+
+const clearFileOverlay = () => {
+  activeFileListHash = null;
+  activeFileDiffPath = null;
+  activeFileDiffData = null;
+  commitFilesData = null;
+};
+
+const createFileRow = (file: FileChangeStat, sha: string): HTMLElement => {
+  const row = element('div', 'file-list-row');
+  const statusCol = element('span', 'file-list-status');
+  if (file.status === 'A') { statusCol.textContent = '+'; statusCol.classList.add('add'); }
+  else if (file.status === 'M') { statusCol.textContent = 'M'; statusCol.classList.add('mod'); }
+  else if (file.status === 'R' || file.status === 'C') { statusCol.textContent = file.status === 'R' ? 'R→' : 'C'; statusCol.classList.add('moved'); }
+  else if (file.status === 'D') { statusCol.textContent = '−'; statusCol.classList.add('mod'); }
+  else { statusCol.textContent = '?'; statusCol.style.color = 'var(--oc-muted)'; }
+
+  const pathEl = element('span', 'file-list-path', file.path);
+  pathEl.title = file.path;
+
+  const statsEl = element('span', 'file-list-stats');
+  const addText = file.additions !== null ? `+${file.additions}` : '';
+  const delText = file.deletions !== null ? `−${file.deletions}` : '';
+  if (addText) statsEl.classList.add('add');
+  if (delText) statsEl.classList.add('del');
+  statsEl.textContent = [addText, delText].filter(Boolean).join(' ');
+
+  row.append(statusCol, pathEl, statsEl);
+  row.addEventListener('click', () => {
+    activeFileDiffPath = file.path;
+    activeFileDiffData = null;
+    void showFileDiff(sha, file.path);
+  });
+  return row;
+};
+
+const renderFileListOverlay = (card: HTMLElement, sha: string) => {
+  const oldOverlay = card.querySelector('[data-file-overlay]');
+  if (oldOverlay) oldOverlay.remove();
+
+  const overlay = element('div', 'file-list-overlay');
+  overlay.setAttribute('data-file-overlay', sha);
+
+  const header = element('div', 'file-list-header');
+  const titleSpan = element('span', 'file-list-header-title');
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'file-list-close';
+  closeBtn.title = 'Close file list';
+  closeBtn.textContent = '✕';
+  closeBtn.addEventListener('click', () => {
+    clearFileOverlay();
+    render();
+  });
+
+  const body = element('div', 'file-list-body');
+  overlay.append(header, body);
+
+  if (commitFilesData && commitFilesData.length > 0) {
+    titleSpan.textContent = `Files changed (${commitFilesData.length})`;
+    header.append(titleSpan, closeBtn);
+    for (const file of commitFilesData) {
+      body.append(createFileRow(file, sha));
+    }
+  } else {
+    titleSpan.textContent = commitFilesData === null ? 'Failed to load files' : 'No file changes';
+    header.append(titleSpan, closeBtn);
+    const note = element('div', 'file-list-row');
+    note.style.color = 'var(--oc-muted)';
+    note.textContent = commitFilesData === null ? 'Could not load the file list.' : 'No changes detected.';
+    body.append(note);
+  }
+
+  card.append(overlay);
+};
+
+const renderFileDiffOverlay = (card: HTMLElement, sha: string, path: string, diffText: string | null) => {
+  const oldOverlay = card.querySelector('[data-file-overlay]');
+  if (oldOverlay) oldOverlay.remove();
+
+  const overlay = element('div', 'file-list-overlay');
+  overlay.setAttribute('data-file-overlay', sha);
+
+  const header = element('div', 'file-diff-header');
+  const fileLabel = element('span', 'file-diff-header-title', path);
+  fileLabel.title = path;
+  const backBtn = document.createElement('button');
+  backBtn.className = 'file-diff-close';
+  backBtn.title = 'Back to files list';
+  backBtn.textContent = '✕';
+  backBtn.addEventListener('click', () => {
+    activeFileDiffPath = null;
+    activeFileDiffData = null;
+    renderFileListOverlay(card, sha);
+  });
+  header.append(fileLabel, backBtn);
+
+  const body = element('div', 'file-diff-body');
+  overlay.append(header, body);
+
+  if (diffText === null) {
+    const note = element('div', 'file-list-row');
+    note.style.color = 'var(--oc-muted)';
+    note.textContent = 'Could not load the diff.';
+    body.append(note);
+  } else {
+    const pre = document.createElement('pre');
+    const lines = diffText.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      // Skip diff header/metadata lines that are not content changes
+      if (/^(diff |index |--- |\+\+\+ |new file|deleted file|similarity |rename )/i.test(line)) continue;
+      if (/^[+-]/.test(line) && line.length > 1) {
+        const p = element('span', 'patch-line ' + (line[0] === '+' ? 'add' : 'del'), line);
+        pre.appendChild(p);
+      } else if (line) {
+        const p = element('span', 'patch-line ctx', line);
+        pre.appendChild(p);
+      }
+    }
+    body.append(pre);
+  }
+
+  card.append(overlay);
+};
+
+const showFilesOverlay = async (card: HTMLElement, sha: string) => {
+  // Remove the old overlay and show a loading state first.
+  const oldOverlay = card.querySelector('[data-file-overlay]');
+  if (oldOverlay) oldOverlay.remove();
+
+  activeFileListHash = sha;
+  activeFileDiffPath = null;
+  activeFileDiffData = null;
+
+  const overlay = element('div', 'file-list-overlay');
+  overlay.setAttribute('data-file-overlay', sha);
+  const header = element('div', 'file-list-header');
+  header.append(element('span', 'file-list-header-title', 'Loading…'));
+  const body = element('div', 'file-list-body');
+  overlay.append(header, body);
+  card.append(overlay);
+
+  commitFilesData = await fetchCommitFiles(sha);
+
+  // The user may have closed the overlay, or the commit may have left the list
+  // while we were fetching; in either case, drop the result.
+  if (activeFileListHash !== sha) return;
+
+  renderFileListOverlay(card, sha);
+};
+
+const showFileDiff = async (sha: string, path: string) => {
+  const card = root.querySelector<HTMLElement>('.commit.open .card');
+  if (!card) return;
+
+  // Show a loading state inside the existing overlay.
+  const oldOverlay = card.querySelector('[data-file-overlay]');
+  if (oldOverlay) {
+    const body = oldOverlay.querySelector('.file-diff-body');
+    if (body) body.replaceChildren(element('div', 'file-list-row', 'Loading diff…'));
+  }
+
+  const diffText = await fetchFileDiff(sha, path);
+  if (activeFileListHash !== sha || activeFileDiffPath !== path) return;
+
+  activeFileDiffData = diffText;
+  renderFileDiffOverlay(card, sha, path, diffText);
+};
 
 const POLL_INTERVAL_MS = 2_000;
 let pollTimer: number | null = null;
@@ -418,8 +636,15 @@ const load = async () => {
 
     if (openHash && !commits.some((commit) => commit.hash === openHash)) {
       openHash = null;
+      clearFileOverlay();
     } else if (openHash && details.get(openHash)?.status !== 'ready') {
       void loadDetailAt(openHash);
+    }
+
+    // Clear the file overlay state if the commit is no longer in the list
+    // (e.g. after a reset moved the branch pointer past it).
+    if (activeFileListHash && !commitHashes.has(activeFileListHash)) {
+      clearFileOverlay();
     }
 
     startPolling();
@@ -582,8 +807,15 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   const when = element('div', 'row', `${relativeTime(detail.date)} · ${absoluteDate(detail.date, locale)}`);
   when.dataset.ts = detail.date;
   const stats = element('div', 'row');
+  const filesChangedElem = element('span', detail.files > 0 ? 'file-list-trigger' : '', `${detail.files} ${detail.files === 1 ? 'file' : 'files'} changed`);
+  if (detail.files > 0) {
+    filesChangedElem.title = 'View changed files and their diffs';
+    filesChangedElem.addEventListener('click', () => {
+      void showFilesOverlay(card, detail.hash);
+    });
+  }
   stats.append(
-    element('span', '', `${detail.files} ${detail.files === 1 ? 'file' : 'files'} changed`),
+    filesChangedElem,
     element('span', 'add', `+${detail.insertions}`),
     element('span', 'del', `−${detail.deletions}`),
   );
@@ -776,6 +1008,8 @@ const render = () => {
     // One row open at a time; opening fetches its details once.
     head.addEventListener('click', () => {
       openHash = open ? null : commit.hash;
+      // Collapsing or switching to another commit closes any open file overlay.
+      clearFileOverlay();
       render();
       if (openHash) void loadDetailAt(openHash);
     });
@@ -788,6 +1022,14 @@ const render = () => {
       if (graph) detailsRow.append(drawRail(graph, width));
       const card = element('div', 'card');
       renderDetail(card, commit);
+      // Restore the file overlay if it was open for this commit (survives poll re-renders).
+      if (activeFileListHash === commit.hash) {
+        if (activeFileDiffPath) {
+          renderFileDiffOverlay(card, commit.hash, activeFileDiffPath, activeFileDiffData);
+        } else {
+          renderFileListOverlay(card, commit.hash);
+        }
+      }
       detailsRow.append(card);
       row.append(detailsRow);
     }

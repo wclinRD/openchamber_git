@@ -40,6 +40,8 @@ type Answer =
   | Refs
   | CommitDetail
   | { files: UncommittedFile[] }
+  | { commitFiles: FileChangeStat[] }
+  | { diff: string }
   | { error: Failure }
   | { ok: true }
   | { ok: false; error: Failure };
@@ -51,6 +53,7 @@ type MutationResult = { ok: true } | { status: number; body: Answer };
 type CheckoutRefsResult = { ok: true; refs: { name: string; kind: RefKind }[] } | { ok: false; failure: Failure };
 
 type UncommittedFile = { path: string; status: 'M' | 'A' | 'D' | 'R' | '?'; insertions: number; deletions: number };
+type FileChangeStat = { path: string; status: 'A' | 'M' | 'R' | 'C' | 'D'; additions: number | null; deletions: number | null };
 type DiscoveredRepo = {
   dir: string; // absolute path of the working tree to operate on with `git -C`
   label: string; // user-visible name, usually the basename of dir when below project root
@@ -268,6 +271,102 @@ const readCommit = async (directory: string, sha: string): Promise<{ status: num
   };
 };
 
+/** Parse `git diff --numstat` output into a path → { additions, deletions } map.
+ *  Binary files report `-	-`, which become null counts. Rename output may carry
+ *  an `old -> new` arrow in the path column; the new path is the key. */
+const parseNumstat = (stdout: string): Map<string, { additions: number | null; deletions: number | null }> => {
+  const map = new Map<string, { additions: number | null; deletions: number | null }>();
+  for (const line of stdout.trim().split('\n')) {
+    if (!line) continue;
+    const parts = line.split('\t');
+    if (parts.length < 3) continue;
+    const ins = parts[0]!;
+    const del = parts[1]!;
+    const raw = parts.slice(2).join('\t');
+    const arrow = raw.indexOf(' -> ');
+    const file = arrow >= 0 ? raw.slice(arrow + 4) : raw;
+    if (!file) continue;
+    map.set(file, {
+      additions: ins === '-' ? null : Number.parseInt(ins, 10) || 0,
+      deletions: del === '-' ? null : Number.parseInt(del, 10) || 0,
+    });
+  }
+  return map;
+};
+
+/** Parse `git diff --name-status` output into a path → status map.
+ *  Rename/copy rows carry three columns (`R100\told\tnew`); the new path is the key,
+ *  matching what `--numstat` reports for the same change. */
+const parseNameStatus = (stdout: string): Map<string, 'A' | 'M' | 'R' | 'C' | 'D'> => {
+  const map = new Map<string, 'A' | 'M' | 'R' | 'C' | 'D'>();
+  for (const line of stdout.trim().split('\n')) {
+    if (!line) continue;
+    const parts = line.split('\t');
+    if (parts.length < 2) continue;
+    const statusChar = parts[0]![0];
+    if (statusChar !== 'A' && statusChar !== 'M' && statusChar !== 'R' && statusChar !== 'C' && statusChar !== 'D') continue;
+    // For rename/copy, use the new path (the third column) so it matches numstat.
+    const file = (statusChar === 'R' || statusChar === 'C') && parts.length >= 3 ? parts[2]! : parts[1]!;
+    if (!file) continue;
+    map.set(file, statusChar);
+  }
+  return map;
+};
+
+/** List the files a commit changed. Merges are measured against their first parent
+ *  (the same convention `/commit` uses for its shortstat); root commits compare
+ *  against the empty tree via `git show`. */
+const readCommitFileChanges = async (directory: string, sha: string): Promise<{ status: number; body: Answer }> => {
+  if (!SHA.test(sha)) return { status: 400, body: { error: 'bad-request' } };
+
+  const parentResult = await git(directory, ['rev-list', '--parents', '-n', '1', sha]);
+  if (!parentResult.ok) return { status: failureStatus(parentResult.failure), body: { error: parentResult.failure } };
+  const parentList = parentResult.stdout.trim().split(' ').slice(1).filter(Boolean);
+  const firstParent = parentList[0];
+
+  let statusOut: GitResult;
+  let numstatOut: GitResult;
+  if (parentList.length === 0) {
+    statusOut = await git(directory, ['show', '--name-status', '--format=', sha, '--']);
+    numstatOut = await git(directory, ['show', '--numstat', '--format=', sha, '--']);
+  } else {
+    statusOut = await git(directory, ['diff', '--name-status', `${firstParent}..${sha}`, '--']);
+    numstatOut = await git(directory, ['diff', '--numstat', `${firstParent}..${sha}`, '--']);
+  }
+  if (!statusOut.ok) return { status: failureStatus(statusOut.failure), body: { error: statusOut.failure } };
+  if (!numstatOut.ok) return { status: failureStatus(numstatOut.failure), body: { error: numstatOut.failure } };
+
+  // name-status is authoritative for the file list and each status; numstat
+  // supplies the line counts. Binary files have `-	-` counts and stay null.
+  const statusMap = parseNameStatus(statusOut.stdout);
+  const numstatMap = parseNumstat(numstatOut.stdout);
+  const commitFiles: FileChangeStat[] = [];
+  for (const [path, status] of statusMap) {
+    const counts = numstatMap.get(path);
+    commitFiles.push({ path, status, additions: counts?.additions ?? null, deletions: counts?.deletions ?? null });
+  }
+  return { status: 200, body: { commitFiles } };
+};
+
+/** Unified diff of one file in one commit, measured the same way as
+ *  `readCommitFileChanges` (first parent for merges, empty tree for roots).
+ *  An empty string means the file is not part of the commit. */
+const readSingleFileDiff = async (directory: string, sha: string, file: string): Promise<{ status: number; body: Answer }> => {
+  if (!SHA.test(sha)) return { status: 400, body: { error: 'bad-request' } };
+  if (file.includes('\0') || file.includes('\n') || file.startsWith('-')) return { status: 400, body: { error: 'bad-request' } };
+
+  const parentResult = await git(directory, ['rev-list', '--parents', '-n', '1', sha]);
+  if (!parentResult.ok) return { status: failureStatus(parentResult.failure), body: { error: parentResult.failure } };
+  const parentList = parentResult.stdout.trim().split(' ').slice(1).filter(Boolean);
+  const firstParent = parentList[0];
+
+  const diffOut = firstParent
+    ? await git(directory, ['diff', `${firstParent}..${sha}`, '--', file])
+    : await git(directory, ['show', '--format=', sha, '--', file]);
+  if (!diffOut.ok) return { status: failureStatus(diffOut.failure), body: { error: diffOut.failure } };
+  return { status: 200, body: { diff: diffOut.stdout } };
+};
+
 const refsAtCommit = async (directory: string, sha: string): Promise<CheckoutRefsResult> => {
   if (!SHA.test(sha)) return { ok: false, failure: 'bad-request' };
   const branches = await git(directory, ['branch', '-a', '--contains', sha]);
@@ -455,7 +554,7 @@ const server = http.createServer(async (req, res) => {
       } else { json(res, 400, { error: 'bad-request' }); return; }
     }
 
-    if (req.method !== 'GET' || !['/log', '/refs', '/commit'].includes(url.pathname)) {
+    if (req.method !== 'GET' || !['/log', '/refs', '/commit', '/commit/files', '/commit/diff-file'].includes(url.pathname)) {
       json(res, 404, { error: 'not-found' }); return;
     }
     if (!path.isAbsolute(directory)) { json(res, 400, { error: 'bad-request' }); return; }
@@ -467,6 +566,16 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/commit') {
         const sha = url.searchParams.get('sha') ?? '';
         return SHA.test(sha) ? readCommit(directory, sha) : { status: 400, body: { error: 'bad-request' } };
+      }
+      if (url.pathname === '/commit/files') {
+        const sha = url.searchParams.get('sha') ?? '';
+        return SHA.test(sha) ? readCommitFileChanges(directory, sha) : { status: 400, body: { error: 'bad-request' } };
+      }
+      if (url.pathname === '/commit/diff-file') {
+        const sha = url.searchParams.get('sha') ?? '';
+        const file = url.searchParams.get('file') ?? '';
+        if (!SHA.test(sha) || !file) return { status: 400, body: { error: 'bad-request' } };
+        return readSingleFileDiff(directory, sha, file);
       }
       const picked = (url.searchParams.get('refs') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
       return readLog(directory, url.searchParams.get('mode') ?? 'auto', picked, parseLimit(url.searchParams.get('limit')));

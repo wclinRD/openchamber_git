@@ -45,6 +45,7 @@ Panel bootstrap (module level of `panel/main.ts`):
 - Mode tabs: Auto (current branch vs upstream) / All / Manual (radio-selected refs), with persisted prefs (`prefsKey(directory)`, device-storage aware).
 - Nested-repo discovery with a header `<select>` (`/discover`), auto-selecting the first repo.
 - Per-commit expandable detail card: full subject, body, author/email, relative + absolute date, files/+/- stats, hash with copy button, "Open diff" (`host.openCommit`), "Open on GitHub" (`host.openUrl`).
+- Per-commit file list overlay: the "N files changed" stat in the card is a clickable trigger that fetches `/commit/files` and fills an in-card overlay with the changed files (status letter, path, +/- counts). Clicking a file fetches `/commit/diff-file` and renders the unified diff in the overlay with add/delete/context coloring; ✕ backs out to the list, closing restores the card. Overlay state lives in module-level vars and is re-mounted by `render()` while the commit stays in the list, so polls do not dismiss it; collapsing the row, switching rows, or the commit leaving the list clears it.
 - Mutations (`panel/main.ts:167-218`), each followed by a reload of the list:
   - **Checkout branch/tag** — `/git/ref-at` lists refs pointing at the commit; each is a button (`checkout-ref` mutation).
   - **Revert** — `/mutation/revert` (auto-commit).
@@ -98,8 +99,8 @@ Still open:
 | ahead/behind count | No endpoint value; nothing rendered |
 | Search/filter of commits | No filter input; `limit: '40'` hardcoded (service max 100) |
 | Load more beyond 40 commits | No pagination |
-| Per-commit file list | Card shows only aggregate stats (files/+/-); no file names |
-| Uncommitted file list | Dirty row shows a count only |
+| Per-commit file list | ~~Card shows only aggregate stats (files/+/-); no file names~~ — resolved: in-card file-list overlay backed by `/commit/files` + `/commit/diff-file` |
+| Uncommitted file list | ~~Dirty row shows a count only~~ — resolved earlier: dirty row expands to the working-tree file list via `/status` |
 
 ## UI design recommendations
 

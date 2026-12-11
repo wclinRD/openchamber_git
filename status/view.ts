@@ -107,6 +107,60 @@ export const STYLE = `
    .popover-actions code { margin-right: auto; font-family: var(--oc-mono); }
    .popover-feedback { min-height: 14px; color: var(--oc-error-text); }
    .popover-feedback:empty { display: none; }
+
+   /* Clickable "X files changed" trigger inside the detail card */
+   .file-list-trigger { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+   .file-list-trigger:hover { color: var(--oc-fg); }
+
+   /* File list / diff overlay inside the detail card */
+   .card { position: relative; }
+   .file-list-overlay {
+     position: absolute; inset: 0; z-index: 10;
+     background: var(--oc-elevated); border-radius: calc(var(--oc-radius) - 1px);
+     display: flex; flex-direction: column; overflow: hidden;
+   }
+   .file-list-header, .file-diff-header {
+     display: flex; align-items: center; justify-content: space-between; gap: 6px;
+     padding: 6px 8px; border-bottom: 1px solid var(--oc-border); flex: none;
+   }
+   .file-list-header-title { font-weight: 600; font-size: 11px; }
+   .file-list-close, .file-diff-close {
+     all: unset; cursor: pointer; padding: 2px 6px; border-radius: 4px;
+     color: var(--oc-muted); font-size: 12px; line-height: 1; flex: none;
+   }
+   .file-list-close:hover, .file-diff-close:hover { background: var(--oc-hover); color: var(--oc-fg); }
+   .file-list-body { flex: 1; overflow-y: auto; padding: 2px 0; }
+   .file-list-row {
+     display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+     cursor: pointer; font-size: 11px; min-width: 0;
+   }
+   .file-list-row:hover { background: var(--oc-hover); }
+   .file-list-status {
+     flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center;
+     border-radius: 3px; font-size: 9px; font-weight: 700; font-family: var(--oc-mono);
+   }
+   .file-list-status.add { background: color-mix(in srgb, var(--oc-success) 22%, transparent); color: var(--oc-success-text); }
+   .file-list-status.mod { background: color-mix(in srgb, var(--oc-warning) 22%, transparent); color: var(--oc-warning-text); }
+   .file-list-status.moved { background: color-mix(in srgb, var(--oc-info) 22%, transparent); color: var(--oc-info-text); }
+   .file-list-path {
+     flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+     font-family: var(--oc-mono);
+   }
+   .file-list-stats { flex: none; font-family: var(--oc-mono); font-size: 10px; }
+   .file-list-stats.add { color: var(--oc-success-text); }
+   .file-list-stats.del { color: var(--oc-error-text); }
+   .file-diff-header-title {
+     font-weight: 600; font-family: var(--oc-mono); font-size: 11px;
+     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+   }
+   .file-diff-body { flex: 1; overflow: auto; }
+   .file-diff-body pre {
+     margin: 0; padding: 4px 0; font-family: var(--oc-mono); font-size: 11px; line-height: 1.5;
+   }
+   .patch-line { display: block; padding: 0 8px; white-space: pre; }
+   .patch-line.add { background: color-mix(in srgb, var(--oc-success) 10%, transparent); color: var(--oc-success-text); }
+   .patch-line.del { background: color-mix(in srgb, var(--oc-error) 10%, transparent); color: var(--oc-error-text); }
+   .patch-line.ctx { color: var(--oc-muted); }
 `;
 
 const laneX = (lane: number): number => LANE / 2 + lane * LANE;
